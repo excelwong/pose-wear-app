@@ -23,6 +23,7 @@ data class LibItem(
 private data class Collected(
     val csv: String?,
     val files: LinkedHashMap<String, String>,   // 文件名 → locator
+    val dirs: Set<String> = emptySet(),         // 一级子目录名（服装库即「分类」）
     val error: String = ""
 )
 
@@ -36,11 +37,20 @@ object Catalog {
     @Volatile var poses: List<LibItem> = emptyList()
     @Volatile var costumeError: String = ""
     @Volatile var poseError: String = ""
+    /** 自动发现的服装分类：_metadata.csv「分类」列 ∪ 服装库一级子目录名。 */
+    @Volatile var costumeCategories: List<String> = emptyList()
 
     fun list(kind: String): List<LibItem> = if (kind == COSTUME) costumes else poses
 
-    fun categories(kind: String): List<String> =
+    /**
+     * 服装分类不再依赖「图片是否匹配成功」：新增系列只要写好 CSV 或建好目录，
+     * 下拉里就会出现。姿态库仍按已加载条目推导（系统 / 分类 / 角度）。
+     */
+    fun categories(kind: String): List<String> = if (kind == COSTUME) {
+        costumeCategories
+    } else {
         list(kind).map { it.category }.filter { it.isNotBlank() }.distinct().sorted()
+    }
 
     fun groups(kind: String): List<String> =
         list(kind).map { it.group }.filter { it.isNotBlank() }.distinct().sorted()
@@ -57,6 +67,7 @@ object Catalog {
         val p = collect(ctx, cfg.poseDir)
         costumes = buildItems(COSTUME, c)
         poses = buildItems(POSE, p)
+        costumeCategories = buildCostumeCategories(c)
         costumeError = c.error
         poseError = p.error
         // 手机上仍可能是旧版 CSV（缺列）：明确提示用户重新拷贝
@@ -83,23 +94,28 @@ object Catalog {
     // ---------- 目录枚举 ----------
 
     private fun collect(ctx: Context, root: String): Collected {
-        if (root.isBlank()) return Collected(null, LinkedHashMap(), "未设置目录，请到「6.设置」指定。")
+        if (root.isBlank()) return Collected(null, LinkedHashMap(), error = "未设置目录，请到「6.设置」指定。")
         return try {
             if (root.startsWith("content://", true)) collectSaf(ctx, root) else collectFile(root)
         } catch (e: Exception) {
-            Collected(null, LinkedHashMap(), "读取目录失败：${e.message}")
+            Collected(null, LinkedHashMap(), error = "读取目录失败：${e.message}")
         }
     }
 
     private fun collectFile(root: String): Collected {
         val base = File(root)
-        if (!base.isDirectory) return Collected(null, LinkedHashMap(), "目录不存在或不是文件夹：${root}")
+        if (!base.isDirectory) return Collected(null, LinkedHashMap(), error = "目录不存在或不是文件夹：${root}")
         val files = LinkedHashMap<String, String>()
         walkFile(base, files, 0)
+        // 一级子目录名即服装「分类」：新建系列目录后无需改代码即可出现
+        val dirs = (base.listFiles() ?: emptyArray())
+            .filter { it.isDirectory }
+            .map { it.name }
+            .toSet()
         val csv = File(base, "_metadata.csv").takeIf { it.isFile }?.readText(Charsets.UTF_8)
         var err = ""
         if (files.isEmpty()) err = "目录里没有找到图片：${root}"
-        return Collected(csv, files, err)
+        return Collected(csv, files, dirs, err)
     }
 
     private fun walkFile(dir: File, out: LinkedHashMap<String, String>, depth: Int) {
@@ -114,24 +130,26 @@ object Catalog {
     private fun collectSaf(ctx: Context, root: String): Collected {
         val tree = Uri.parse(root)
         val files = LinkedHashMap<String, String>()
+        val dirs = LinkedHashSet<String>()
         var csvText: String? = null
         val rootId = DocumentsContract.getTreeDocumentId(tree)
-        walkSaf(ctx, tree, rootId, files, 0) { name, uri ->
+        walkSaf(ctx, tree, rootId, files, 0, { name, uri ->
             if (name.equals("_metadata.csv", true) && csvText == null) {
                 csvText = try {
                     ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
                 } catch (e: Exception) { null }
             }
-        }
+        }, { name -> dirs.add(name) })
         var err = ""
         if (files.isEmpty()) err = "所选目录里没有找到图片（如果是外置 SD 卡，请确认已授权）。"
-        return Collected(csvText, files, err)
+        return Collected(csvText, files, dirs, err)
     }
 
     private fun walkSaf(
         ctx: Context, tree: Uri, docId: String,
         out: LinkedHashMap<String, String>, depth: Int,
-        onCsv: (String, Uri) -> Unit
+        onCsv: (String, Uri) -> Unit,
+        onDir: (String) -> Unit = { _ -> }
     ) {
         if (depth > MAX_SCAN_DEPTH) return
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
@@ -153,7 +171,8 @@ object Catalog {
                 val mime = if (iMime >= 0) c.getString(iMime) ?: "" else ""
                 val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    walkSaf(ctx, tree, id, out, depth + 1, onCsv)
+                    if (depth == 0) onDir(name)
+                    walkSaf(ctx, tree, id, out, depth + 1, onCsv, onDir)
                 } else if (name.equals("_metadata.csv", true)) {
                     onCsv(name, uri)
                 } else if (Images.isImage(name)) {
@@ -198,6 +217,13 @@ object Catalog {
         }
         r += sb.toString()
         return r
+    }
+
+    /** 服装分类 = CSV「分类」列 ∪ 服装库一级子目录名；不再依赖图片是否匹配成功。 */
+    private fun buildCostumeCategories(c: Collected): List<String> {
+        val fromCsv = (c.csv?.let { parseCsv(it) } ?: emptyList())
+            .mapNotNull { it["分类"]?.trim()?.takeIf { v -> v.isNotBlank() } }
+        return (fromCsv + c.dirs).distinct().sorted()
     }
 
     private fun buildItems(kind: String, c: Collected): List<LibItem> {

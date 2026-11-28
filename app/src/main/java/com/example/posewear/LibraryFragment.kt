@@ -129,7 +129,11 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
             val prev3 = g3()
 
             if (isCostume) {
-                fill(sp1, listOf(ALL_CATEGORY) + valuesOf(all) { it.category }, prev1, l1)
+                // 分类来自 Catalog 自动发现（CSV「分类」列 ∪ 服装库一级子目录），
+                // 新增系列只要建好目录/写好 CSV 就会出现；极端情况下回退到已加载条目。
+                val cats = Catalog.categories(Catalog.COSTUME)
+                    .ifEmpty { valuesOf(all) { it.category } }
+                fill(sp1, listOf(ALL_CATEGORY) + cats, prev1, l1)
                 sp2.visibility = View.GONE
                 sp3.visibility = View.GONE
             } else {
