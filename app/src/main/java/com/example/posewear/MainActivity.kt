@@ -86,8 +86,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        maybeAskMediaPermission()
-        maybeShowDisclaimer { maybeAskAllFilesAccess() }
+        maybeAskRuntimePermissions()
+        maybeShowDisclaimer {
+            maybeAskAllFilesAccess()
+            maybeAskBatteryOptimization()
+        }
         autoLoad()
     }
 
@@ -204,12 +207,38 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun maybeAskMediaPermission() {
-        val perm = if (Build.VERSION.SDK_INT >= 33)
+    /** 运行时权限：媒体读取 + Android 13+ 通知（前台服务常驻通知需要）。 */
+    private fun maybeAskRuntimePermissions() {
+        val perms = mutableListOf<String>()
+        val media = if (Build.VERSION.SDK_INT >= 33)
             Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(perm), 101)
+        if (checkSelfPermission(media) != PackageManager.PERMISSION_GRANTED) perms += media
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            perms += Manifest.permission.POST_NOTIFICATIONS
         }
+        if (perms.isNotEmpty()) requestPermissions(perms.toTypedArray(), 101)
+    }
+
+    /**
+     * 引导加入电池优化白名单：否则锁屏一段时间后系统会冻结网络与 CPU，
+     * 即使有前台服务 + WakeLock，部分 ROM 仍会限制后台。只在首次询问一次。
+     */
+    private fun maybeAskBatteryOptimization() {
+        if (BackgroundRun.ignoredBatteryOptimizations(this)) return
+        val sp = getSharedPreferences("posewear_background", MODE_PRIVATE)
+        if (sp.getBoolean("asked", false)) return
+        sp.edit().putBoolean("asked", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("允许后台持续生图")
+            .setMessage(
+                "生图通常需要几分钟。锁屏或切到其它应用后，为避免因省电策略中断，" +
+                "建议把本应用加入电池优化白名单。\n\n" +
+                "点「去设置」在系统弹窗中允许；也可稍后到「6.设置」里开启。"
+            )
+            .setPositiveButton("去设置") { _, _ -> BackgroundRun.requestIgnoreBatteryOptimizations(this) }
+            .setNegativeButton("稍后") { _, _ -> }
+            .show()
     }
 
     /** 首次启动的成年人肖像使用确认（与桌面版免责声明一致）。 */

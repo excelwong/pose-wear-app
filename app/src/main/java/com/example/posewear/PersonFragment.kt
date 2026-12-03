@@ -74,11 +74,19 @@ class PersonFragment : Fragment(R.layout.fragment_person) {
                 if (!isAdded) return@withContext
                 if (ok) {
                     Store.personLocator = dst.absolutePath
+                    // 记下原始图片的主文件名，生成结果按「原名_yyyyMMddHHmm.png」命名
+                    val baseName = if (path.startsWith("content://", true))
+                        path.substringAfterLast('/').substringBefore('?').substringBeforeLast('.')
+                    else
+                        File(path).nameWithoutExtension
+                    Store.personBaseName = baseName.ifBlank { "person" }
                     Store.personW = srcW
                     Store.personH = srcH
                     Store.syncToCfg()
                     Settings.save(ctx, Store.cfg)
-                    Store.bumpSelection()
+                    // 只换人物照片、其它选择未变时，不重建提示词：
+                    // 提示词内容只由服装/姿态/背景/引擎决定，与具体人物图无关；
+                    // 这里若 bumpSelection 会把用户手工改过的提示词冲掉。
                     val label = StoragePick.rememberPickedPath(ctx, path)
                     Store.setStatus("人物照片已选择 · 下次默认打开「${label}」")
                     showSavedPhoto()

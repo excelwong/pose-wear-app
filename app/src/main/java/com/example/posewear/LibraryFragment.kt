@@ -23,7 +23,7 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
 
     companion object {
         private const val KEY_KIND = "kind"
-        private const val PAGE_SIZE = 60
+        private const val PAGE_SIZE = 8   // 每页 8 张图（服装 / 姿势库共用）
         private const val ALL_SYSTEM = "全部系列"
         private const val ALL_CATEGORY = "全部分类"
         private const val ALL_ANGLE = "全部角度"
@@ -57,6 +57,8 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     private var spinnerReady = false
     private var cascadeGuard = false
     private var query = ""
+    private var filtersRestored = false   // 首次 setupSpinners 时从 Cfg 恢复筛选状态
+    private var scrollToSelection = true  // 首次渲染 / 素材重扫后，把上次选中的图片滚到可见
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         btnKeep = view.findViewById(R.id.btn_keep)
@@ -82,6 +84,13 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         rv.adapter = adapter
         rv.setHasFixedSize(true)
 
+        // 恢复上次的搜索词（筛选下拉在 setupSpinners 里按 g1/g2/g3 恢复）
+        val savedQuery = if (isCostume) Store.cfg.costumeQuery else Store.cfg.poseQuery
+        if (savedQuery.isNotBlank()) {
+            search.setText(savedQuery)
+            query = savedQuery
+        }
+
         btnKeep.setOnClickListener { toggleKeep() }
         btnNude.setOnClickListener { toggleNude() }
         btnHalfBody.setOnClickListener { toggleHalfBody() }
@@ -104,7 +113,14 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { Store.catalogVersion.collect { if (isAdded) refresh() } }
+                launch {
+                    Store.catalogVersion.collect {
+                        if (!isAdded) return@collect
+                        // 目录重扫（含冷启动自动扫描）后，重新把上次选中的图片滚到可见
+                        scrollToSelection = true
+                        refresh()
+                    }
+                }
                 launch { Store.selection.collect { if (isAdded) syncUi() } }
             }
         }
@@ -123,10 +139,24 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
             l2 = listen { onSecondaryChanged() }
             l3 = listen { applyFilter() }
 
-            // 保留用户当前的筛选（目录重新扫描后不会被悄悄重置）
-            val prev1 = g1()
-            val prev2 = g2()
-            val prev3 = g3()
+            // 保留用户当前的筛选（目录重新扫描后不会被悄悄重置）。
+            // 首次进入时从上次的 Cfg 恢复；之后沿用当前 spinner 值。
+            val prev1: String
+            val prev2: String
+            val prev3: String
+            if (!filtersRestored) {
+                val cfg = Store.cfg
+                prev1 = if (isCostume) cfg.costumeCategory else cfg.poseSystem
+                prev2 = cfg.poseCategory
+                prev3 = cfg.poseAngle
+                // 冷启动时扫描可能还没完成（all 为空），此时下拉里没有保存的选项，
+                // fill 会回退到「全部」。等数据到位后要再恢复一次，故此时不置位。
+                if (all.isNotEmpty()) filtersRestored = true
+            } else {
+                prev1 = g1()
+                prev2 = g2()
+                prev3 = g3()
+            }
 
             if (isCostume) {
                 // 分类来自 Catalog 自动发现（CSV「分类」列 ∪ 服装库一级子目录），
@@ -211,10 +241,21 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     private fun g3() = sp3.selectedItem?.toString() ?: ALL_ANGLE
     private fun isAll(s: String) = s.startsWith("全部")
 
-    /** 姿态页记录当前筛选系列，供生成页判断「上半身单人」半身构图。 */
-    private fun syncPoseSystemToStore() {
-        if (isCostume) return
-        Store.poseSystem = if (isAll(g1())) "" else g1()
+    /** 记录当前筛选状态到 Cfg，供生成页判断半身构图，并在重启后自动恢复。 */
+    private fun syncFiltersToCfg() {
+        // 素材尚未加载时下拉是空的，写回会把上次保存的筛选冲掉；跳过这次
+        if (all.isEmpty()) return
+        val cfg = Store.cfg
+        if (isCostume) {
+            cfg.costumeCategory = if (isAll(g1())) "" else g1()
+            cfg.costumeQuery = query
+        } else {
+            Store.poseSystem = if (isAll(g1())) "" else g1()
+            cfg.poseSystem = Store.poseSystem
+            cfg.poseCategory = if (isAll(g2())) "" else g2()
+            cfg.poseAngle = if (isAll(g3())) "" else g3()
+            cfg.poseQuery = query
+        }
     }
 
     private fun bySystem(): List<LibItem> =
@@ -233,7 +274,7 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     }
 
     private fun applyFilter() {
-        syncPoseSystemToStore()
+        syncFiltersToCfg()
         val s = g1()
         val c = g2()
         val a = g3()
@@ -247,6 +288,8 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         }
         page = 0
         render()
+        // 筛选状态即时落盘，重启后自动恢复
+        if (isAdded) Settings.save(requireContext().applicationContext, Store.cfg)
     }
 
     private fun render() {
@@ -256,6 +299,19 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         adapter.set(slice, currentSelectedId())
         val pages = if (filtered.isEmpty()) 0 else (filtered.size + PAGE_SIZE - 1) / PAGE_SIZE
         pageLabel.text = "第 ${if (pages == 0) 0 else page + 1}/${pages} 页 · 共 ${filtered.size} 项"
+        if (scrollToSelection) {
+            scrollToSelection = false
+            val idx = filtered.indexOfFirst { it.id == currentSelectedId() }
+            if (idx >= 0) {
+                val targetPage = idx / PAGE_SIZE
+                if (targetPage != page) {
+                    page = targetPage
+                    render()   // 渲染选中项所在页（此时 flag=false，不会再跳页）
+                }
+                val pos = idx - page * PAGE_SIZE
+                rv.post { if (isAdded) rv.scrollToPosition(pos) }
+            }
+        }
     }
 
     private fun currentSelectedId(): String =

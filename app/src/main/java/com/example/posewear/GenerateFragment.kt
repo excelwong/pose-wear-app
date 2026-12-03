@@ -46,8 +46,10 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
 
     private val ratioButtons = mutableListOf<MaterialButton>()
     private var settingText = false
-    private var job: Job? = null
-    private var abort: AbortFlag? = null
+    // 生成任务状态放到 Store（进程级），视图重建后「中断」按钮仍能访问控制令牌。
+    // 协程本身用 App.appScope，不随 Fragment 视图销毁而取消。
+    private val job: Job? get() = Store.genJob
+    private val abort: AbortFlag? get() = Store.genAbort
 
     /** 只处理 selection 版本号的真实变化，避免切 tab 重新订阅时把手工修改覆盖掉。 */
     private var lastSelectionVersion = Int.MIN_VALUE
@@ -391,16 +393,20 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             cfgScale = cfg.cfgScale,
             cfg = cfg,
             engine = eng,
-            stripBackground = Store.transparentBg()
+            stripBackground = Store.transparentBg(),
+            personBaseName = Store.personBaseName
         )
         Store.syncToCfg()
         Settings.save(ctx, cfg)
 
         val flag = AbortFlag()
-        abort = flag
+        Store.genAbort = flag
         Store.setBusy(true)
         Store.setStatus("准备中…")
-        job = viewLifecycleOwner.lifecycleScope.launch {
+        // 前台服务 + WakeLock：折叠屏 / 锁屏 / 切后台后仍持续生图。
+        try { GenerateService.start(ctx) } catch (e: Exception) { /* 权限受限时降级为普通后台 */ }
+        // 用应用级作用域：不随 Fragment 视图销毁而取消。
+        Store.genJob = App.appScope.launch {
             try {
                 val info = Generator.run(ctx, spec, flag)
                 Store.setResult(info.path)
@@ -414,7 +420,9 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
                 toastLong("生成失败：${msg}")
             } finally {
                 Store.setBusy(false)
-                abort = null
+                Store.genAbort = null
+                Store.genJob = null
+                try { GenerateService.stop(ctx) } catch (e: Exception) { /* 忽略 */ }
             }
         }
     }
@@ -454,6 +462,9 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        abort?.set()
+        // 关键：不再因为视图销毁（折叠屏幕 / 切 tab / 锁屏）而中止生成。
+        // 生成任务挂在 App.appScope + 前台服务里，切回来时通过 Store 的
+        // StateFlow（busy / status / resultFile）自动恢复界面状态。
+        // 只有用户显式点「中断」按钮才会 abort。
     }
 }

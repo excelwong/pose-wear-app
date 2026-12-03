@@ -22,7 +22,8 @@ data class GenSpec(
     val cfgScale: Double,
     val cfg: Cfg,
     val engine: String = "qwen",      // 'qwen' 或 'h3'
-    val stripBackground: Boolean = false  // 「背景」下拉选到透明背景：生成后抠成透明 PNG
+    val stripBackground: Boolean = false,  // 「背景」下拉选到透明背景：生成后抠成透明 PNG
+    val personBaseName: String = ""   // 输入图片主文件名，用于输出命名（生成时快照）
 )
 
 data class GenInfo(
@@ -37,6 +38,12 @@ data class GenInfo(
 
 /** 桌面版 GenerateWorker.run() 的 Kotlin 移植：上传 → 排队 → 轮询 → 取图 → 落盘 → OOM 降档。 */
 object Generator {
+    // 大操作超时基线，与桌面版 comfy_client.py 一致（上传/取图 120s、提交 60s）。
+    // 「请求超时」设置项只作为下限：用户调大生效，调小也不低于基线。
+    private const val UPLOAD_BASE = 120
+    private const val QUEUE_BASE = 60
+    private const val FETCH_BASE = 120
+
     private fun stage(msg: String) {
         android.os.Handler(android.os.Looper.getMainLooper()).post { Store.setStatus(msg) }
     }
@@ -52,7 +59,10 @@ object Generator {
         withContext(Dispatchers.IO) {
             require(spec.refs.isNotEmpty()) { "缺少人物照片，请先在「1.人物照片」中选择图片。" }
             val base = spec.cfg.baseUrl()
-            val timeout = spec.cfg.requestTimeout
+            val userTimeout = spec.cfg.requestTimeout
+            val uploadTimeout = maxOf(userTimeout, UPLOAD_BASE)
+            val queueTimeout = maxOf(userTimeout, QUEUE_BASE)
+            val fetchTimeout = maxOf(userTimeout, FETCH_BASE)
             val tag = SimpleDateFormat("HHmmss", Locale.US).format(Date())
             val mode = if (spec.refs.size > 1)
                 spec.refs.drop(1).joinToString(" + ") { it.kind } else "仅人物原图"
@@ -65,7 +75,7 @@ object Generator {
             for (r in spec.refs) {
                 if (abort.aborted) throw ComfyException("已取消")
                 val png = Images.pngBytes(ctx, r.locator)
-                uploaded += ComfyClient.upload(base, png, "${r.uploadName}_${tag}.png", timeout)
+                uploaded += ComfyClient.upload(base, png, "${r.uploadName}_${tag}.png", uploadTimeout)
             }
 
             val tiers = Resolution.tierSteps(spec.megapixels, spec.engine)
@@ -99,15 +109,18 @@ object Generator {
                     }
                     stage("已提交，正在生成…")
                     val t0 = System.currentTimeMillis()
-                    val pid = ComfyClient.queue(base, flow, timeout)
+                    val pid = ComfyClient.queue(base, flow, queueTimeout)
                     val entry = ComfyClient.waitHistory(
                         base, pid, spec.cfg.generationTimeout, abort
                     ) { sec -> tick("生成中 · 已用时 ${sec} 秒") }
                     val img = ComfyClient.images(entry, outId)
                         ?: throw ComfyException("ComfyUI 未返回图片")
-                    val bytes = ComfyClient.fetchImage(base, img, timeout)
-                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                    val file = File(outputDir(ctx), "pw_${stamp}_${w}x${h}.png")
+                    val bytes = ComfyClient.fetchImage(base, img, fetchTimeout)
+                    // 输出命名：输入文件名（去扩展名）+ 下划线 + 12 位日期时间（yyyyMMddHHmm）
+                    // 例：ABC.PNG → ABC_202612011804.png
+                    val stamp = SimpleDateFormat("yyyyMMddHHmm", Locale.US).format(Date())
+                    val stem = spec.personBaseName.ifBlank { "person" }
+                    val file = File(outputDir(ctx), "${stem}_${stamp}.png")
                     file.writeBytes(bytes)
                     return@withContext GenInfo(
                         path = file.absolutePath, width = w, height = h,

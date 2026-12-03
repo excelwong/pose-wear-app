@@ -8,11 +8,15 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -39,6 +43,12 @@ class FileBrowserActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_PICKED_PATH = "picked_path"
         fun intent(ctx: Context): Intent = Intent(ctx, FileBrowserActivity::class.java)
+
+        // 与 StoragePick.lastSortMode 的 0..5 一一对应
+        private val SORT_LABELS = arrayOf(
+            "按文件名顺序", "按文件名逆序",
+            "按大小顺序", "按大小逆序",
+            "按时间顺序", "按时间逆序")
     }
 
     private data class Row(val file: File, val isDir: Boolean, val sub: String)
@@ -49,6 +59,9 @@ class FileBrowserActivity : AppCompatActivity() {
     private lateinit var permView: TextView
     private lateinit var emptyView: TextView
     private lateinit var upBtn: MaterialButton
+    private lateinit var sortSpinner: Spinner
+    private var sortMode: Int = 5   // 默认按时间逆序
+    private var sortReady = false   // 屏蔽 Spinner 初始化的自动回调
     private val rows = mutableListOf<Row>()
     private val adapter = FileAdapter()
 
@@ -56,6 +69,9 @@ class FileBrowserActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
         current = StoragePick.lastBrowseDir(this)
+        sortMode = StoragePick.lastSortMode(this)
+        sortSpinner.setSelection(sortMode)
+        sortReady = true
         load()
         refreshPermissionHint()
     }
@@ -89,6 +105,37 @@ class FileBrowserActivity : AppCompatActivity() {
             setPadding(0, dp(ctx, 8), 0, dp(ctx, 8))
         }
         root.addView(pathView, wide())
+
+        // 排序下拉：切换后只对目录/图片列表重排，不重新扫描磁盘
+        val sortRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(ctx, 2), 0, dp(ctx, 2))
+        }
+        sortRow.addView(TextView(ctx).apply {
+            text = "排序"
+            textSize = 12f
+            setTextColor(ctx.getColor(R.color.text_secondary))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) })
+        sortSpinner = Spinner(ctx)
+        sortSpinner.adapter = ArrayAdapter(ctx,
+            android.R.layout.simple_spinner_item, SORT_LABELS).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?,
+                                        position: Int, id: Long) {
+                if (!sortReady || position == sortMode) return
+                sortMode = position
+                StoragePick.rememberSortMode(this@FileBrowserActivity, position)
+                sortRows(rows)
+                adapter.notifyDataSetChanged()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        sortRow.addView(sortSpinner, LinearLayout.LayoutParams(0, dp(ctx, 40), 1f))
+        root.addView(sortRow, wide())
 
         val bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         upBtn = smallButton(ctx, "↑ 上级") { goUp() }
@@ -192,6 +239,7 @@ class FileBrowserActivity : AppCompatActivity() {
             val (items, err) = withContext(Dispatchers.IO) { scan(current) }
             rows.clear()
             rows.addAll(items)
+            sortRows(rows)
             adapter.notifyDataSetChanged()
             emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
             emptyView.text = err ?: "此目录没有子目录，也没有 JPG / PNG / WEBP / BMP 图片。"
@@ -205,13 +253,38 @@ class FileBrowserActivity : AppCompatActivity() {
             return Pair(emptyList(), msg)
         }
         val dirs = children.filter { it.isDirectory && !it.name.startsWith(".") }
-            .sortedBy { it.name.lowercase(Locale.ROOT) }
         val imgs = children.filter { it.isFile && Images.isImage(it.name) }
-            .sortedBy { it.name.lowercase(Locale.ROOT) }
         val out = ArrayList<Row>(dirs.size + imgs.size)
         dirs.forEach { out.add(Row(it, true, "文件夹")) }
         imgs.forEach { out.add(Row(it, false, "图片 · ${formatSize(it.length())}")) }
         return out to null
+    }
+
+    /**
+     * 按当前规则就地排序：文件夹恒定置顶（遵循文件浏览器惯例），
+     * 图片按文件名 / 大小 / 修改时间升或降序。
+     * 排序键计算（length / lastModified）放在 IO 线程已有结果里，这里只比较。
+     */
+    private fun sortRows(list: MutableList<Row>) {
+        // 目录在前、图片在后；组内再按当前规则比较
+        val cmp = Comparator<Row> { a, b ->
+            when {
+                a.isDir && !b.isDir -> -1
+                !a.isDir && b.isDir -> 1
+                else -> sortCompare(a.file, b.file)
+            }
+        }
+        list.sortWith(cmp)
+    }
+
+    private fun sortCompare(a: File, b: File): Int = when (sortMode) {
+        0 -> a.name.lowercase(Locale.ROOT).compareTo(b.name.lowercase(Locale.ROOT))
+        1 -> b.name.lowercase(Locale.ROOT).compareTo(a.name.lowercase(Locale.ROOT))
+        2 -> a.length().compareTo(b.length())
+        3 -> b.length().compareTo(a.length())
+        4 -> a.lastModified().compareTo(b.lastModified())
+        5 -> b.lastModified().compareTo(a.lastModified())
+        else -> 0
     }
 
     private fun formatSize(n: Long): String = when {

@@ -29,6 +29,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
     private lateinit var etPoseDir: EditText
     private lateinit var tvConn: TextView
     private lateinit var tvCatalog: TextView
+    private lateinit var tvBackground: TextView
 
     private val pickCostume = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -117,6 +118,13 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         btnPermission.setOnClickListener { askAllFiles() }
         refreshPermissionButton(btnPermission)
 
+        // 后台运行：加入电池优化白名单，锁屏后生图不被冻结
+        tvBackground = view.findViewById(R.id.tv_background)
+        view.findViewById<MaterialButton>(R.id.btn_background).setOnClickListener {
+            BackgroundRun.requestIgnoreBatteryOptimizations(ctx)
+        }
+        refreshBackgroundStatus()
+
         updateCatalog(Catalog.costumes.size, Catalog.poses.size)
     }
 
@@ -157,11 +165,19 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             "所有文件权限：已开启" else "开启所有文件访问权限"
     }
 
+    private fun refreshBackgroundStatus() {
+        if (!::tvBackground.isInitialized || !isAdded) return
+        tvBackground.text = BackgroundRun.batteryHint(requireContext())
+    }
+
     /** 从系统权限设置返回后刷新按钮状态。 */
     override fun onResume() {
         super.onResume()
-        if (isAdded) view?.findViewById<MaterialButton>(R.id.btn_permission)
-            ?.let { refreshPermissionButton(it) }
+        if (isAdded) {
+            view?.findViewById<MaterialButton>(R.id.btn_permission)
+                ?.let { refreshPermissionButton(it) }
+            refreshBackgroundStatus()
+        }
     }
 
     private fun fill(c: Cfg) {

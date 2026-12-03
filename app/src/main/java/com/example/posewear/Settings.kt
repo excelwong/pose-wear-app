@@ -42,6 +42,8 @@ data class Cfg(
     var vae: String = "qwen_image_2.1_vae_bf16.safetensors",
     // 界面选择状态（下次启动一并恢复）
     var personPath: String = "",
+    // 原始人物照片的文件名（不含扩展名），用于生成结果命名
+    var personBaseName: String = "",
     // 原始人物照片的像素尺寸（选图时记录，重启后仍能在人物页显示）
     var personW: Int = 0,
     var personH: Int = 0,
@@ -50,6 +52,14 @@ data class Cfg(
     var keepCostume: Boolean = false,
     var nude: Boolean = false,
     var keepPose: Boolean = false,
+    var halfBody: Boolean = false,
+    // 库页面浏览状态：重启后自动恢复，配合「跳到上次选中的图片」
+    var poseSystem: String = "",
+    var costumeCategory: String = "",
+    var poseCategory: String = "",
+    var poseAngle: String = "",
+    var costumeQuery: String = "",
+    var poseQuery: String = "",
     var bgMode: String = BgMode.KEEP,
     var lastResult: String = ""
 ) {
@@ -89,6 +99,7 @@ object Settings {
             clip = p.getString("clip", d.clip) ?: d.clip,
             vae = p.getString("vae", d.vae) ?: d.vae,
             personPath = p.getString("personPath", d.personPath) ?: d.personPath,
+            personBaseName = p.getString("personBaseName", d.personBaseName) ?: d.personBaseName,
             personW = p.getInt("personW", d.personW),
             personH = p.getInt("personH", d.personH),
             costumeId = p.getString("costumeId", d.costumeId) ?: d.costumeId,
@@ -96,6 +107,13 @@ object Settings {
             keepCostume = p.getBoolean("keepCostume", d.keepCostume),
             nude = p.getBoolean("nude", d.nude),
             keepPose = p.getBoolean("keepPose", d.keepPose),
+            halfBody = p.getBoolean("halfBody", d.halfBody),
+            poseSystem = p.getString("poseSystem", d.poseSystem) ?: d.poseSystem,
+            costumeCategory = p.getString("costumeCategory", d.costumeCategory) ?: d.costumeCategory,
+            poseCategory = p.getString("poseCategory", d.poseCategory) ?: d.poseCategory,
+            poseAngle = p.getString("poseAngle", d.poseAngle) ?: d.poseAngle,
+            costumeQuery = p.getString("costumeQuery", d.costumeQuery) ?: d.costumeQuery,
+            poseQuery = p.getString("poseQuery", d.poseQuery) ?: d.poseQuery,
             bgMode = BgMode.normalize(p.getString("bgMode", d.bgMode) ?: d.bgMode),
             lastResult = p.getString("lastResult", d.lastResult) ?: d.lastResult
         )
@@ -119,6 +137,7 @@ object Settings {
             .putString("clip", c.clip)
             .putString("vae", c.vae)
             .putString("personPath", c.personPath)
+            .putString("personBaseName", c.personBaseName)
             .putInt("personW", c.personW)
             .putInt("personH", c.personH)
             .putString("costumeId", c.costumeId)
@@ -126,6 +145,13 @@ object Settings {
             .putBoolean("keepCostume", c.keepCostume)
             .putBoolean("nude", c.nude)
             .putBoolean("keepPose", c.keepPose)
+            .putBoolean("halfBody", c.halfBody)
+            .putString("poseSystem", c.poseSystem)
+            .putString("costumeCategory", c.costumeCategory)
+            .putString("poseCategory", c.poseCategory)
+            .putString("poseAngle", c.poseAngle)
+            .putString("costumeQuery", c.costumeQuery)
+            .putString("poseQuery", c.poseQuery)
             .putString("bgMode", BgMode.normalize(c.bgMode))
             .putString("lastResult", c.lastResult)
             .apply()

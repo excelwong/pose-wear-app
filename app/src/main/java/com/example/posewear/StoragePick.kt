@@ -27,6 +27,7 @@ object StoragePick {
     private const val KEY_FILE_LABEL = "last_file_label"   // 展示用目录名
     private const val KEY_TREE_DIR = "last_tree_dir"       // 设置页：素材库目录 tree uri
     private const val KEY_TREE_LABEL = "last_tree_label"
+    private const val KEY_SORT_MODE = "file_browser_sort"  // 内置浏览器：文件排序规则
 
     private fun prefs(ctx: Context) =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -108,6 +109,18 @@ object StoragePick {
             .remove(KEY_FILE_DIR)
             .remove(KEY_FILE_LABEL)
             .apply()
+    }
+
+    // ---------- 内置文件浏览器：列表排序规则 ----------
+
+    /** 0..5 = 文件名升/降、大小升/降、时间升/降；默认 5（按时间逆序，最新在前）。 */
+    fun lastSortMode(ctx: Context): Int {
+        val v = prefs(ctx).getInt(KEY_SORT_MODE, 5)
+        return if (v in 0..5) v else 5
+    }
+
+    fun rememberSortMode(ctx: Context, mode: Int) {
+        prefs(ctx).edit().putInt(KEY_SORT_MODE, mode).apply()
     }
 
     // ---------- 设置页：素材库目录（SAF tree URI） ----------

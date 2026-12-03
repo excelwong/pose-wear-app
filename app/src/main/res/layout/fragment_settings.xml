@@ -140,10 +140,13 @@
                     style="?attr/materialButtonOutlinedStyle" />
             </LinearLayout>
 
+            <!-- 与服装页选项栏同一套对齐写法：等宽、单行居中、inset 归零、对称间距，
+                 避免权限按钮文字较长时换行 / 上下错位 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
+                android:gravity="center_vertical"
                 android:paddingTop="4dp">
 
                 <com.google.android.material.button.MaterialButton
@@ -151,6 +154,18 @@
                     android:layout_width="0dp"
                     android:layout_height="@dimen/btn_height"
                     android:layout_weight="1"
+                    android:layout_marginEnd="3dp"
+                    android:layout_gravity="center_vertical"
+                    android:minHeight="0dp"
+                    android:insetLeft="0dp"
+                    android:insetRight="0dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:text="重新扫描素材库"
                     android:textSize="@dimen/text_small"
                     style="?attr/materialButtonOutlinedStyle" />
@@ -160,11 +175,62 @@
                     android:layout_width="0dp"
                     android:layout_height="@dimen/btn_height"
                     android:layout_weight="1"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="3dp"
+                    android:layout_gravity="center_vertical"
+                    android:minHeight="0dp"
+                    android:insetLeft="0dp"
+                    android:insetRight="0dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:text="开启所有文件访问权限"
                     android:textSize="@dimen/text_small"
                     style="?attr/materialButtonOutlinedStyle" />
             </LinearLayout>
+
+            <!-- 后台运行：加入电池优化白名单，避免锁屏后生图被冻结。与上方权限行同一套对齐写法 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingTop="4dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_background"
+                    android:layout_width="0dp"
+                    android:layout_height="@dimen/btn_height"
+                    android:layout_weight="1"
+                    android:layout_gravity="center_vertical"
+                    android:minHeight="0dp"
+                    android:insetLeft="0dp"
+                    android:insetRight="0dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="后台运行设置"
+                    android:textSize="@dimen/text_small"
+                    style="?attr/materialButtonOutlinedStyle" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tv_background"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="2dp"
+                android:text="后台运行：未设置"
+                android:textSize="@dimen/text_small"
+                android:textColor="@color/text_secondary"
+                android:maxLines="2"
+                android:ellipsize="end" />
 
             <TextView
                 android:id="@+id/tv_catalog"

@@ -1,5 +1,6 @@
 package com.example.posewear
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -9,6 +10,8 @@ object Store {
 
     // 人物照片：绝对路径或 content:// uri
     var personLocator: String = ""
+    // 原始人物照片的文件名（不含扩展名），用于生成结果命名：{原名}_{yyyyMMddHHmm}.png
+    var personBaseName: String = ""
     // 原始人物照片的像素尺寸（与 personLocator 一起持久化，用于显示分辨率 / 画幅比例）
     var personW: Int = 0
     var personH: Int = 0
@@ -36,6 +39,11 @@ object Store {
     var promptDirty = false
 
     var lastResult: String = "" // 最近一次生成结果的本地文件路径
+
+    // 生成任务放到进程级单例：折叠屏幕 / 切 tab 导致 Fragment 视图重建后，
+    // 「中断」按钮仍能拿到同一个 AbortFlag，后台协程也不被 viewLifecycle 取消。
+    var genJob: Job? = null
+    var genAbort: AbortFlag? = null
 
     private val _status = MutableStateFlow("就绪。请先在「6.设置」填写 ComfyUI 地址与素材库目录。")
     val status: StateFlow<String> get() = _status
@@ -93,6 +101,7 @@ object Store {
     fun syncToCfg() {
         if (!::cfg.isInitialized) return
         cfg.personPath = personLocator
+        cfg.personBaseName = personBaseName
         cfg.personW = personW
         cfg.personH = personH
         cfg.costumeId = costume?.id ?: ""
@@ -100,6 +109,8 @@ object Store {
         cfg.keepCostume = keepCostume
         cfg.nude = nude
         cfg.keepPose = keepPose
+        cfg.halfBody = halfBody
+        cfg.poseSystem = poseSystem
         cfg.bgMode = BgMode.normalize(bgMode)
         cfg.ratio = ratio
         cfg.lastResult = lastResult

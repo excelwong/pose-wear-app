@@ -5,6 +5,15 @@ apply plugin: 'org.jetbrains.kotlin.android'
 def versionProps = new Properties()
 rootProject.file('version.properties').withInputStream { versionProps.load(it) }
 
+// release 签名：项目根目录 release-signing.properties（已在 .gitignore，绝不入库）。
+// 文件不存在时 assembleRelease 退化为未签名包，保持旧行为，便于在别的机器上构建。
+def signingProps = new Properties()
+def signingFile = rootProject.file('release-signing.properties')
+if (signingFile.exists()) {
+    signingFile.withInputStream { signingProps.load(it) }
+}
+def hasReleaseSigning = signingProps.containsKey('storeFile')
+
 android {
     namespace 'com.example.posewear'
     compileSdk 35
@@ -18,10 +27,24 @@ android {
         versionName versionProps['versionName']
     }
 
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile rootProject.file(signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['keyPassword']
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
