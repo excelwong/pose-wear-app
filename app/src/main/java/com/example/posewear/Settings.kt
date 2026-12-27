@@ -2,13 +2,14 @@ package com.example.posewear
 
 import android.content.Context
 
-/** 生成页「背景」下拉的三个取值（与桌面版 config.BG_MODES 一致）。 */
+/** 生成页「背景」下拉的三个取值。 */
 object BgMode {
     const val KEEP = "keep"
     const val WHITE = "white"
     const val TRANSPARENT = "transparent"
     val VALUES = listOf(KEEP, WHITE, TRANSPARENT)
-    val LABELS = listOf("保持原图背景", "纯白背景", "透明背景")
+    // Tela 只出 PNG，没有抠图节点；第三档改为浅色棚拍背景，方便事后自行抠图。
+    val LABELS = listOf("保持原图背景", "纯白背景", "浅色背景（便于抠图）")
 
     /** 非法 / 旧值一律回落为默认「保持原图背景」。 */
     fun normalize(v: String): String = if (v in VALUES) v else KEEP
@@ -17,29 +18,25 @@ object BgMode {
 }
 
 /**
- * 全部需要持久化的设置。与桌面版 config.py / config.json 一一对应。
- * 保存到 SharedPreferences（本机），App.onCreate 里自动装载。
+ * 全部需要持久化的设置（Tela 版）。
+ * ComfyUI 时代的 unet / clip / vae 三件套、CFG、参考图边长已删除：
+ * 模型固定为 minimax_h3_image_pruned_int8_convrot，CFG 恒为 1，参考图统一缩到 0.5MP。
  */
 data class Cfg(
-    // 远程 ComfyUI
-    var host: String = "192.168.1.100",
-    var port: Int = 8188,
+    // 远程 Tela 服务
+    var host: String = "127.0.0.1",
+    var port: Int = 1235,
     // 手机本地素材库目录：绝对路径或 SAF content:// tree uri
     var costumeDir: String = "",
     var poseDir: String = "",
+    var hairDir: String = "",
     // 生成参数
     var ratio: String = "3:4",
     var megapixels: Double = 2.4,
-    var steps: Int = 25,
-    var cfgScale: Double = 1.0,
+    var steps: Int = 6,
     var seed: Long = 0L,
-    var refResolution: Int = 1024,
     var generationTimeout: Int = 1200,
     var requestTimeout: Int = 20,
-    // ComfyUI 侧模型文件名
-    var unet: String = "qwen-image-2.1-UC-int8_convrot.safetensors",
-    var clip: String = "qwen_image_2.1\\qwen3-vl-8b-heretic-1.3.0-int8convrot.safetensors",
-    var vae: String = "qwen_image_2.1_vae_bf16.safetensors",
     // 界面选择状态（下次启动一并恢复）
     var personPath: String = "",
     // 原始人物照片的文件名（不含扩展名），用于生成结果命名
@@ -49,9 +46,11 @@ data class Cfg(
     var personH: Int = 0,
     var costumeId: String = "",
     var poseId: String = "",
+    var hairId: String = "",
     var keepCostume: Boolean = false,
     var nude: Boolean = false,
     var keepPose: Boolean = false,
+    var keepHair: Boolean = false,
     var halfBody: Boolean = false,
     // 库页面浏览状态：重启后自动恢复，配合「跳到上次选中的图片」
     var poseSystem: String = "",
@@ -60,6 +59,8 @@ data class Cfg(
     var poseAngle: String = "",
     var costumeQuery: String = "",
     var poseQuery: String = "",
+    var hairCategory: String = "",
+    var hairQuery: String = "",
     var bgMode: String = BgMode.KEEP,
     var lastResult: String = ""
 ) {
@@ -87,26 +88,24 @@ object Settings {
             port = p.getInt("port", d.port),
             costumeDir = p.getString("costumeDir", d.costumeDir) ?: d.costumeDir,
             poseDir = p.getString("poseDir", d.poseDir) ?: d.poseDir,
+            hairDir = p.getString("hairDir", d.hairDir) ?: d.hairDir,
             ratio = p.getString("ratio", d.ratio) ?: d.ratio,
             megapixels = p.getFloat("megapixels", d.megapixels.toFloat()).toDouble(),
             steps = p.getInt("steps", d.steps),
-            cfgScale = p.getFloat("cfgScale", d.cfgScale.toFloat()).toDouble(),
             seed = p.getLong("seed", d.seed),
-            refResolution = p.getInt("refResolution", d.refResolution),
             generationTimeout = p.getInt("generationTimeout", d.generationTimeout),
             requestTimeout = p.getInt("requestTimeout", d.requestTimeout),
-            unet = p.getString("unet", d.unet) ?: d.unet,
-            clip = p.getString("clip", d.clip) ?: d.clip,
-            vae = p.getString("vae", d.vae) ?: d.vae,
             personPath = p.getString("personPath", d.personPath) ?: d.personPath,
             personBaseName = p.getString("personBaseName", d.personBaseName) ?: d.personBaseName,
             personW = p.getInt("personW", d.personW),
             personH = p.getInt("personH", d.personH),
             costumeId = p.getString("costumeId", d.costumeId) ?: d.costumeId,
             poseId = p.getString("poseId", d.poseId) ?: d.poseId,
+            hairId = p.getString("hairId", d.hairId) ?: d.hairId,
             keepCostume = p.getBoolean("keepCostume", d.keepCostume),
             nude = p.getBoolean("nude", d.nude),
             keepPose = p.getBoolean("keepPose", d.keepPose),
+            keepHair = p.getBoolean("keepHair", d.keepHair),
             halfBody = p.getBoolean("halfBody", d.halfBody),
             poseSystem = p.getString("poseSystem", d.poseSystem) ?: d.poseSystem,
             costumeCategory = p.getString("costumeCategory", d.costumeCategory) ?: d.costumeCategory,
@@ -114,6 +113,8 @@ object Settings {
             poseAngle = p.getString("poseAngle", d.poseAngle) ?: d.poseAngle,
             costumeQuery = p.getString("costumeQuery", d.costumeQuery) ?: d.costumeQuery,
             poseQuery = p.getString("poseQuery", d.poseQuery) ?: d.poseQuery,
+            hairCategory = p.getString("hairCategory", d.hairCategory) ?: d.hairCategory,
+            hairQuery = p.getString("hairQuery", d.hairQuery) ?: d.hairQuery,
             bgMode = BgMode.normalize(p.getString("bgMode", d.bgMode) ?: d.bgMode),
             lastResult = p.getString("lastResult", d.lastResult) ?: d.lastResult
         )
@@ -125,26 +126,24 @@ object Settings {
             .putInt("port", c.port)
             .putString("costumeDir", c.costumeDir)
             .putString("poseDir", c.poseDir)
+            .putString("hairDir", c.hairDir)
             .putString("ratio", c.ratio)
             .putFloat("megapixels", c.megapixels.toFloat())
             .putInt("steps", c.steps)
-            .putFloat("cfgScale", c.cfgScale.toFloat())
             .putLong("seed", c.seed)
-            .putInt("refResolution", c.refResolution)
             .putInt("generationTimeout", c.generationTimeout)
             .putInt("requestTimeout", c.requestTimeout)
-            .putString("unet", c.unet)
-            .putString("clip", c.clip)
-            .putString("vae", c.vae)
             .putString("personPath", c.personPath)
             .putString("personBaseName", c.personBaseName)
             .putInt("personW", c.personW)
             .putInt("personH", c.personH)
             .putString("costumeId", c.costumeId)
             .putString("poseId", c.poseId)
+            .putString("hairId", c.hairId)
             .putBoolean("keepCostume", c.keepCostume)
             .putBoolean("nude", c.nude)
             .putBoolean("keepPose", c.keepPose)
+            .putBoolean("keepHair", c.keepHair)
             .putBoolean("halfBody", c.halfBody)
             .putString("poseSystem", c.poseSystem)
             .putString("costumeCategory", c.costumeCategory)
@@ -152,6 +151,8 @@ object Settings {
             .putString("poseAngle", c.poseAngle)
             .putString("costumeQuery", c.costumeQuery)
             .putString("poseQuery", c.poseQuery)
+            .putString("hairCategory", c.hairCategory)
+            .putString("hairQuery", c.hairQuery)
             .putString("bgMode", BgMode.normalize(c.bgMode))
             .putString("lastResult", c.lastResult)
             .apply()

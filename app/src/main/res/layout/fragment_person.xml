@@ -106,7 +106,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="内置文件浏览器可浏览本机所有目录：列表带缩略图，点图片可先看大图再确认使用；浏览到哪个目录就记住哪个目录，下次打开直接落在该目录。若列表为空或缩略图不显示，请到「6.设置」开启「所有文件访问权限」。"
+                android:text="内置文件浏览器可浏览本机所有目录：列表带缩略图，点图片可先看大图再确认使用；浏览到哪个目录就记住哪个目录，下次打开直接落在该目录。若列表为空或缩略图不显示，请到「7.设置」开启「所有文件访问权限」。"
                 android:textSize="@dimen/text_small"
                 android:textColor="@color/text_secondary"
                 android:lineSpacingExtra="2dp" />
@@ -129,7 +129,7 @@
             android:layout_marginTop="@dimen/section_gap"
             android:padding="@dimen/card_padding"
             android:background="@drawable/bg_note"
-            android:text="照片只会在点击「开始生成」时上传到你在设置页填写的 ComfyUI 地址（一般是同一局域网里的本机电脑），不会发往其它服务器。"
+            android:text="照片只会在点击「开始生成」时发送到你在设置页填写的 Tela 地址（一般是同一局域网里的本机电脑），不会发往其它服务器。"
             android:textSize="@dimen/text_small"
             android:textColor="@color/text_primary"
             android:lineSpacingExtra="3dp" />

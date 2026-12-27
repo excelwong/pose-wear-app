@@ -31,7 +31,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_marginStart="10dp"
-            android:text="人物 · 服装 · 姿态 → 本机 ComfyUI"
+            android:text="人物 · 服装 · 姿态 → 本机 Tela（MiniMax-H3-Image）"
             android:textSize="@dimen/text_small"
             android:textColor="@color/text_secondary" />
     </LinearLayout>

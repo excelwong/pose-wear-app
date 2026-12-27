@@ -17,8 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 「6.设置」TAB：只管远程 ComfyUI 的 IP/端口与手机本地素材库目录。
- * 分辨率档位、采样参数、模型三件套已经移到「5.模型与参数」TAB（ParamsFragment）。
+ * 「7.设置」TAB：只管远程 Tela 服务的 IP/端口与手机本地素材库目录（含发型库）。
+ * 分辨率档位与采样参数在「5.模型与参数」TAB（ParamsFragment）。
  * 所有字段保存在本机 SharedPreferences，启动时自动装载；切走本页时自动保存。
  */
 class SettingsFragment : Fragment(R.layout.fragment_settings) {
@@ -27,17 +27,22 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
     private lateinit var etPort: EditText
     private lateinit var etCostumeDir: EditText
     private lateinit var etPoseDir: EditText
+    private lateinit var etHairDir: EditText
     private lateinit var tvConn: TextView
     private lateinit var tvCatalog: TextView
     private lateinit var tvBackground: TextView
 
     private val pickCostume = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
-    ) { uri -> if (uri != null) onDirPicked(uri, true) }
+    ) { uri -> if (uri != null) onDirPicked(uri, Catalog.COSTUME) }
 
     private val pickPose = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
-    ) { uri -> if (uri != null) onDirPicked(uri, false) }
+    ) { uri -> if (uri != null) onDirPicked(uri, Catalog.POSE) }
+
+    private val pickHair = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) onDirPicked(uri, Catalog.HAIR) }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val ctx = requireContext()
@@ -55,12 +60,14 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         val c = Store.cfg
 
         etHost = Form.edit(ctx, fService, "host", "IP 地址", c.host, "如 192.168.1.100 或 http://…")
-        etPort = Form.edit(ctx, fService, "port", "端口", c.port.toString(), "8188", numeric = true)
+        etPort = Form.edit(ctx, fService, "port", "端口", c.port.toString(), "1235", numeric = true)
 
         etCostumeDir = Form.edit(ctx, fDirs, "costumeDir", "服装库目录", c.costumeDir,
             "绝对路径或点下方按钮选目录", multiLine = true)
         etPoseDir = Form.edit(ctx, fDirs, "poseDir", "姿态库目录", c.poseDir,
             "绝对路径或点下方按钮选目录", multiLine = true)
+        etHairDir = Form.edit(ctx, fDirs, "hairDir", "发型库目录（可选）", c.hairDir,
+            "绝对路径或点下方按钮选目录（不配置 = 不使用发型库）", multiLine = true)
 
         view.findViewById<MaterialButton>(R.id.btn_save).setOnClickListener { save(true) }
 
@@ -68,7 +75,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             // 只恢复本页字段，不动「模型与参数」页的配置
             val d = Settings.defaults()
             val n = Store.cfg.copy(host = d.host, port = d.port,
-                costumeDir = d.costumeDir, poseDir = d.poseDir)
+                costumeDir = d.costumeDir, poseDir = d.poseDir, hairDir = d.hairDir)
             Store.cfg = n
             Settings.save(ctx, n)
             fill(n)
@@ -82,11 +89,11 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             tvConn.text = "正在连接 ${cfg.baseUrl()} …"
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val s = ComfyClient.systemStats(cfg.baseUrl(), cfg.requestTimeout)
-                    val dev = s.optJSONArray("devices")?.optJSONObject(0)
-                    val free = dev?.optDouble("vram_free", 0.0) ?: 0.0
-                    val name = dev?.optString("name") ?: "GPU"
-                    val text = "已连接 · ${name} · 可用显存 ${"%.1f".format(free / 1073741824.0)} GB"
+                    val s = TelaClient.health(cfg.baseUrl(), cfg.requestTimeout)
+                    val free = s.optLong("vram_free_mb", 0L) / 1024.0
+                    val name = s.optString("gpu", "GPU")
+                    val ready = if (s.optBoolean("ready", false)) "就绪" else "权重加载中"
+                    val text = "已连接 · ${name} · 可用显存 ${"%.1f".format(free)} GB · ${ready}"
                     withContext(Dispatchers.Main) { if (isAdded) tvConn.text = text }
                 } catch (e: Exception) {
                     val msg = "连接失败：${e.message}"
@@ -102,6 +109,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         view.findViewById<MaterialButton>(R.id.btn_pick_pose).setOnClickListener {
             pickPose.launch(StoragePick.initialTreeDir(ctx))
         }
+        view.findViewById<MaterialButton>(R.id.btn_pick_hair).setOnClickListener {
+            pickHair.launch(StoragePick.initialTreeDir(ctx))
+        }
         view.findViewById<MaterialButton>(R.id.btn_scan).setOnClickListener {
             val cfg = collect()
             Store.cfg = cfg
@@ -109,9 +119,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             Settings.save(ctx, Store.cfg)
             tvCatalog.text = "正在扫描…"
             lifecycleScope.launch {
-                val (n1, n2) = withContext(Dispatchers.IO) { Catalog.scan(ctx, cfg) }
-                updateCatalog(n1, n2)
-                Store.setStatus("素材库扫描完成：服装 ${n1} 件 / 姿态 ${n2} 张")
+                val (n1, n2, n3) = withContext(Dispatchers.IO) { Catalog.scan(ctx, cfg) }
+                updateCatalog(n1, n2, n3)
+                Store.setStatus("素材库扫描完成：服装 ${n1} 件 / 姿态 ${n2} 张 / 发型 ${n3} 款")
             }
         }
         val btnPermission = view.findViewById<MaterialButton>(R.id.btn_permission)
@@ -125,18 +135,19 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         }
         refreshBackgroundStatus()
 
-        updateCatalog(Catalog.costumes.size, Catalog.poses.size)
+        updateCatalog(Catalog.costumes.size, Catalog.poses.size, Catalog.hairs.size)
     }
 
-    private fun updateCatalog(n1: Int, n2: Int) {
+    private fun updateCatalog(n1: Int, n2: Int, n3: Int) {
         if (!isAdded) return
-        val err = listOf(Catalog.costumeError, Catalog.poseError).filter { it.isNotBlank() }
+        val err = listOf(Catalog.costumeError, Catalog.poseError, Catalog.hairError)
+            .filter { it.isNotBlank() }
         tvCatalog.text = if (err.isEmpty())
-            "已装载：服装 ${n1} 件 / 姿态 ${n2} 张"
-        else "服装 ${n1} 件 / 姿态 ${n2} 张\n${err.joinToString("；")}"
+            "已装载：服装 ${n1} 件 / 姿态 ${n2} 张 / 发型 ${n3} 款"
+        else "服装 ${n1} 件 / 姿态 ${n2} 张 / 发型 ${n3} 款\n${err.joinToString("；")}"
     }
 
-    private fun onDirPicked(uri: Uri, isCostume: Boolean) {
+    private fun onDirPicked(uri: Uri, kind: String) {
         val ctx = requireContext()
         try {
             ctx.contentResolver.takePersistableUriPermission(
@@ -145,7 +156,11 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             )
         } catch (e: Exception) { /* 某些 provider 不支持持久化 */ }
         val s = uri.toString()
-        if (isCostume) etCostumeDir.setText(s) else etPoseDir.setText(s)
+        when (kind) {
+            Catalog.COSTUME -> etCostumeDir.setText(s)
+            Catalog.POSE -> etPoseDir.setText(s)
+            else -> etHairDir.setText(s)
+        }
         save(false)
         val label = StoragePick.rememberTreePick(ctx, uri)
         toast("目录已选择（已记住「${label}」，下次默认从这里打开），请点「重新扫描素材库」")
@@ -185,15 +200,17 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         etPort.setText(c.port.toString())
         etCostumeDir.setText(c.costumeDir)
         etPoseDir.setText(c.poseDir)
+        etHairDir.setText(c.hairDir)
     }
 
-    /** 只读取本页 4 个字段，其余配置从 Store.cfg 原样继承，避免覆盖另一页的修改。 */
+    /** 只读取本页字段，其余配置从 Store.cfg 原样继承，避免覆盖另一页的修改。 */
     private fun collect(): Cfg {
         val c = Store.cfg.copy()
         c.host = etHost.text.toString().trim()
-        c.port = strInt(etPort.text.toString(), 8188).coerceIn(1, 65535)
+        c.port = strInt(etPort.text.toString(), 1235).coerceIn(1, 65535)
         c.costumeDir = etCostumeDir.text.toString().trim()
         c.poseDir = etPoseDir.text.toString().trim()
+        c.hairDir = etHairDir.text.toString().trim()
         return c
     }
 

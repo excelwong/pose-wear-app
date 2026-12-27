@@ -13,7 +13,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="⑥ 设置"
+            android:text="⑦ 设置"
             android:textSize="@dimen/text_title"
             android:textStyle="bold"
             android:textColor="@color/primary" />
@@ -29,7 +29,7 @@
             android:textSize="@dimen/text_small"
             android:textColor="@color/text_primary" />
 
-        <!-- 远程 ComfyUI 服务 -->
+        <!-- 远程 Tela 服务 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -40,7 +40,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="远程 ComfyUI 服务"
+                android:text="远程 Tela 服务"
                 android:textSize="@dimen/text_body"
                 android:textStyle="bold"
                 android:textColor="@color/primary" />
@@ -136,6 +136,22 @@
                     android:layout_weight="1"
                     android:layout_marginStart="6dp"
                     android:text="选姿态库目录"
+                    android:textSize="@dimen/text_small"
+                    style="?attr/materialButtonOutlinedStyle" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="6dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_pick_hair"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/btn_height"
+                    android:layout_weight="1"
+                    android:text="选发型库目录"
                     android:textSize="@dimen/text_small"
                     style="?attr/materialButtonOutlinedStyle" />
             </LinearLayout>
@@ -267,7 +283,7 @@
             android:layout_marginTop="@dimen/section_gap"
             android:padding="@dimen/card_padding"
             android:background="@drawable/bg_warning"
-            android:text="电脑端需运行 ComfyUI（≥ v0.37.0）并加 --listen 0.0.0.0 --port 8188，手机与电脑处于同一局域网。App 只作为 HTTP 客户端，模型仍在电脑上运行；选 *.gguf 基模时电脑端还需 ComfyUI-GGUF 插件。"
+            android:text="电脑端需运行 Tela（双击桌面 start-tela-minimax-h3.bat，监听 0.0.0.0:1235），手机与电脑处于同一局域网或同一 Tailscale 网络。App 只作为 HTTP 客户端，模型仍在电脑上运行。"
             android:textSize="@dimen/text_small"
             android:textColor="@color/text_primary"
             android:lineSpacingExtra="3dp" />

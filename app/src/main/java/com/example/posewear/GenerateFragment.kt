@@ -128,10 +128,9 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
 
         btnGenerate.setOnClickListener { startGenerate() }
         btnInterrupt.setOnClickListener {
+            // Tela 的图片接口是同步出图，没有取消端点：本地丢弃结果即可。
             abort?.set()
-            val base = Store.cfg.baseUrl()
-            CoroutineScope(Dispatchers.IO).launch { ComfyClient.interrupt(base) }
-            Store.setStatus("正在中断…")
+            Store.setStatus("正在中断…（本机已停止等待，服务端任务会自动结束）")
         }
         btnOpen.setOnClickListener { openBigImage() }
         btnSaveAs.setOnClickListener {
@@ -183,7 +182,8 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
     private fun onFirstSubscribe() {
         val cur = etPrompt.text?.toString()?.trim().orEmpty()
         // 双保持模式没有服装/姿态对象，恢复设置后也要补一次提示词重建
-        val hasChoice = Store.nude || Store.costume != null || Store.pose != null || Store.plainMode()
+        val hasChoice = Store.nude || Store.costume != null || Store.pose != null ||
+            Store.hair != null || Store.plainMode()
         if (hasChoice && (cur.isBlank() || cur == Prompt.PLACEHOLDER.trim())) {
             rebuildPrompt()
             return
@@ -265,6 +265,7 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             Store.pose != null -> "只换姿势 · 保持原服装"
             else -> "未选择素材"
         }
+        if (Store.hair != null) m += " + 换发型"
         m += " · " + BgMode.label(Store.bgMode)
         if (upperBodyActive()) m += " · 半身构图"
         if (Resolution.engineFor(Store.cfg.megapixels) == "h3") m += " · H3-Image"
@@ -278,20 +279,17 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
             "提示词（随素材自动更新，可临时修改）"
     }
 
-    /** 与桌面版 app.py._update_prompt() 一致的模式分支，按引擎生成提示词。 */
+    /** 与桌面版 app.py._update_prompt() 一致的模式分支；现在只有 H3 一条出图路径。 */
     private fun rebuildPrompt() {
         val hasC = Store.costume != null
         val hasP = Store.pose != null
+        val hasH = Store.hair != null
         val upper = upperBodyActive()
-        val eng = Resolution.engineFor(Store.cfg.megapixels)
         val text = if (Store.plainMode()) {
-            // 什么都不换，背景由下拉决定；透明背景时生成后工作流再抠成 RGBA
-            if (eng == "h3") H3Prompt.plain(Store.bgMode, upper)
-            else Prompt.plainPrompt(Store.bgMode, upper)
-        } else if (eng == "h3") {
-            h3Rebuild(hasC, hasP, upper)
+            // 什么都不换，背景由下拉决定
+            H3Prompt.plain(Store.bgMode, upper)
         } else {
-            qwenRebuild(hasC, hasP, upper)
+            h3Rebuild(hasC, hasP, hasH, upper)
         }
         settingText = true
         etPrompt.setText(text)
@@ -301,37 +299,20 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         updatePromptLabel()
     }
 
-    private fun qwenRebuild(hasC: Boolean, hasP: Boolean, upper: Boolean): String {
-        val bg = Store.bgMode
-        return when {
-            Store.nude -> Prompt.nudePrompt(
-                hasP, Store.pose?.name ?: "", Store.pose?.angle ?: "", upper,
-                Store.pose?.description ?: "", bg, Store.halfBody
-            )
-            !hasC && !hasP -> Prompt.PLACEHOLDER
-            else -> Prompt.makePrompt(
-                Prompt.refTags(hasC, hasP),
-                Store.costume?.keywords ?: "",
-                Store.pose?.name ?: "",
-                Store.pose?.angle ?: "",
-                bgMode = bg,
-                upperBody = upper,
-                poseDescription = Store.pose?.description ?: ""
-            )
-        }
-    }
-
-    private fun h3Rebuild(hasC: Boolean, hasP: Boolean, upper: Boolean): String {
-        val tags = H3Prompt.refTags(hasC, hasP)
+    private fun h3Rebuild(hasC: Boolean, hasP: Boolean, hasH: Boolean, upper: Boolean): String {
+        val tags = H3Prompt.refTags(hasC, hasP, hasH)
+        val hairKw = Store.hair?.keywords ?: ""
         return if (Store.nude) {
-            H3Prompt.nude(tags, Store.pose?.descriptionEn ?: "", Store.bgMode, upper, Store.halfBody)
-        } else if (!hasC && !hasP) {
-            "# 请先在「② 服装库」或「③ 姿态库」中至少选择一项（也可两项都选）。\n" +
-            "# 选到 H3 档位时提示词为英文整图描述；切换档位或点选素材会自动重建。\n" +
+            H3Prompt.nude(tags, Store.pose?.descriptionEn ?: "", Store.bgMode, upper,
+                Store.halfBody, hairKw, Store.hair?.category ?: "")
+        } else if (!hasC && !hasP && !hasH) {
+            "# 请先在「② 服装库」「③ 姿态库」或「④ 发型库」中至少选择一项。\n" +
+            "# 提示词为英文整图描述；切换素材会自动重建。\n" +
             "# 姿态参考图用 _metadata.csv 的「姿态描述_英文」列。"
         } else {
             H3Prompt.make(tags, "", Store.pose?.name ?: "", Store.pose?.angle ?: "",
-                Store.pose?.descriptionEn ?: "", Store.bgMode, upper, false, Store.halfBody)
+                Store.pose?.descriptionEn ?: "", Store.bgMode, upper, false, Store.halfBody,
+                hairKw, Store.hair?.category ?: "")
         }
     }
 
@@ -340,34 +321,19 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         refs += RefSpec("person", Store.personLocator, "pws_person")
         Store.costume?.let { refs += RefSpec("costume", it.locator, "pws_costume") }
         Store.pose?.let { refs += RefSpec("pose", it.locator, "pws_pose") }
+        Store.hair?.let { refs += RefSpec("hair", it.locator, "pws_hair") }
         return refs
-    }
-
-    private fun negativeFor(hasC: Boolean, hasP: Boolean): String {
-        // 双保持模式只有 1 张参考图，refTags(false,false) 不可用，必须用专用负面词
-        val base = when {
-            Store.plainMode() -> Prompt.NEGATIVE_PLAIN
-            Store.nude && !hasP -> Prompt.negativeNudeNoPose()
-            else -> Prompt.makeNegative(Prompt.refTags(hasC, hasP))
-        }
-        return Prompt.withBgNegative(base, Store.bgMode)
     }
 
     private fun validate(refs: List<RefSpec>, prompt: String): String? {
         if (Store.personLocator.isBlank()) return "请先在「1.人物照片」选择人物照片。"
-        if (!Store.hasAnyChoice()) return "请至少选择服装或姿态（或勾选「不换装」「不换姿势」「全裸」）。"
+        if (!Store.hasAnyChoice()) return "请至少选择服装、姿态或发型（或勾选「不换装」「不换姿势」「全裸」）。"
         // 双保持「原样保留」模式本来就只有 1 张人物原图
         if (refs.size == 1 && !Store.nude && !Store.plainMode())
-            return "服装和姿态至少要选择一项；当前只有人物原图，无法构建生成提示词。"
+            return "服装、姿态和发型至少要选择一项；当前只有人物原图，无法构建生成提示词。"
         if (prompt.isBlank()) return "提示词为空，请先选择素材让提示词自动生成。"
-        // 两种引擎的参考图标签完全不同：Qwen 用 <imageN>，H3 用 <Picture N>。
-        // 必须按当前档位对应的引擎选校验器，否则 H3 的英文提示词会被误判为「没有 <image1>」。
-        val err = if (Resolution.engineFor(Store.cfg.megapixels) == "h3")
-            H3Prompt.validate(prompt, refs.size)
-        else
-            Prompt.validatePrompt(prompt, refs.size)
-        err?.let { return it }
-        if (Store.cfg.host.isBlank()) return "请先在「6.设置」填写 ComfyUI 的 IP 地址。"
+        H3Prompt.validate(prompt, refs.size)?.let { return it }
+        if (Store.cfg.host.isBlank()) return "请先在「7.设置」填写 Tela 服务的 IP 地址。"
         return null
     }
 
@@ -379,21 +345,14 @@ class GenerateFragment : Fragment(R.layout.fragment_generate) {
         val refs = buildRefs()
         validate(refs, prompt)?.let { toastLong(it); return }
 
-        val hasC = Store.costume != null
-        val hasP = Store.pose != null
-        val eng = Resolution.engineFor(cfg.megapixels)
         val spec = GenSpec(
             refs = refs,
             prompt = prompt,
-            negative = negativeFor(hasC, hasP),
             ratioKey = Store.ratio,
             megapixels = cfg.megapixels,
             seed = cfg.seed,
             steps = cfg.steps,
-            cfgScale = cfg.cfgScale,
             cfg = cfg,
-            engine = eng,
-            stripBackground = Store.transparentBg(),
             personBaseName = Store.personBaseName
         )
         Store.syncToCfg()

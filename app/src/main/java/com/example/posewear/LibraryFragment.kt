@@ -18,7 +18,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.launch
 
-/** 服装库 / 姿态库共用的图片浏览器。姿态页的系统 → 分类 → 角度三级筛选为级联联动。 */
+/** 服装库 / 姿态库 / 发型库共用的图片浏览器。姿态页为三级级联筛选，服装 / 发型页只有分类。 */
 class LibraryFragment : Fragment(R.layout.fragment_library) {
 
     companion object {
@@ -34,6 +34,8 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
 
     private val kind: String get() = arguments?.getString(KEY_KIND) ?: Catalog.COSTUME
     private val isCostume get() = kind == Catalog.COSTUME
+    private val isPose get() = kind == Catalog.POSE
+    private val isHair get() = kind == Catalog.HAIR
 
     private lateinit var btnKeep: MaterialButton
     private lateinit var btnNude: MaterialButton
@@ -72,10 +74,14 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         pageLabel = view.findViewById(R.id.tv_page)
         rv = view.findViewById(R.id.rv_grid)
 
-        // 姿态页三个选项按钮：保持原姿势 / 白虎，服装页两个：保持原服装 / 全裸
-        btnKeep.text = if (isCostume) "保持原服装" else "保持原姿势"
+        // 姿态页：保持原姿势 / 白虎；服装页：保持原服装 / 全裸；发型页：保持原发型
+        btnKeep.text = when {
+            isCostume -> "保持原服装"
+            isHair -> "保持原发型"
+            else -> "保持原姿势"
+        }
         btnNude.visibility = if (isCostume) View.VISIBLE else View.GONE
-        btnHalfBody.visibility = if (isCostume) View.GONE else View.VISIBLE
+        btnHalfBody.visibility = if (isPose) View.VISIBLE else View.GONE
 
         adapter = ThumbAdapter { item -> onItemClicked(item) }
         rv.layoutManager = GridLayoutManager(
@@ -85,7 +91,11 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         rv.setHasFixedSize(true)
 
         // 恢复上次的搜索词（筛选下拉在 setupSpinners 里按 g1/g2/g3 恢复）
-        val savedQuery = if (isCostume) Store.cfg.costumeQuery else Store.cfg.poseQuery
+        val savedQuery = when {
+            isCostume -> Store.cfg.costumeQuery
+            isHair -> Store.cfg.hairQuery
+            else -> Store.cfg.poseQuery
+        }
         if (savedQuery.isNotBlank()) {
             search.setText(savedQuery)
             query = savedQuery
@@ -132,10 +142,8 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         spinnerReady = false
         cascadeGuard = true
         try {
-            // 服装页只有一级「分类」：选中后必须直接重新过滤。
-            // 以前这里统一绑 onPrimaryChanged()，而它对服装页 isCostume 直接 return，
-            // 导致下拉能选、列表却永远不刷新（BUG）。姿态页一级是「系统」，才走三级级联。
-            l1 = listen { if (isCostume) applyFilter() else onPrimaryChanged() }
+            // 服装 / 发型页只有一级「分类」：选中后直接重新过滤；姿态页才走三级级联。
+            l1 = listen { if (isPose) onPrimaryChanged() else applyFilter() }
             l2 = listen { onSecondaryChanged() }
             l3 = listen { applyFilter() }
 
@@ -146,7 +154,11 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
             val prev3: String
             if (!filtersRestored) {
                 val cfg = Store.cfg
-                prev1 = if (isCostume) cfg.costumeCategory else cfg.poseSystem
+                prev1 = when {
+                    isCostume -> cfg.costumeCategory
+                    isHair -> cfg.hairCategory
+                    else -> cfg.poseSystem
+                }
                 prev2 = cfg.poseCategory
                 prev3 = cfg.poseAngle
                 // 冷启动时扫描可能还没完成（all 为空），此时下拉里没有保存的选项，
@@ -158,10 +170,9 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
                 prev3 = g3()
             }
 
-            if (isCostume) {
-                // 分类来自 Catalog 自动发现（CSV「分类」列 ∪ 服装库一级子目录），
-                // 新增系列只要建好目录/写好 CSV 就会出现；极端情况下回退到已加载条目。
-                val cats = Catalog.categories(Catalog.COSTUME)
+            if (!isPose) {
+                // 分类来自素材库（服装库自动发现 CSV「分类」列 ∪ 一级子目录；发型库按已加载条目）
+                val cats = Catalog.categories(kind)
                     .ifEmpty { valuesOf(all) { it.category } }
                 fill(sp1, listOf(ALL_CATEGORY) + cats, prev1, l1)
                 sp2.visibility = View.GONE
@@ -181,8 +192,8 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     }
 
     private fun onPrimaryChanged() {
-        // 只处理姿态页的「系统」级联；服装页的一级是分类，由 setupSpinners 直接绑 applyFilter()
-        if (!spinnerReady || cascadeGuard || isCostume) return
+        // 只处理姿态页的「系统」级联；服装 / 发型页的一级是分类，由 setupSpinners 直接绑 applyFilter()
+        if (!spinnerReady || cascadeGuard || !isPose) return
         cascadeGuard = true
         try {
             // 系统变了：分类列表收窄；旧分类若不属于新系统则回到「全部分类」
@@ -199,7 +210,7 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     }
 
     private fun onSecondaryChanged() {
-        if (!spinnerReady || cascadeGuard || isCostume) return
+        if (!spinnerReady || cascadeGuard || !isPose) return
         cascadeGuard = true
         try {
             // 分类变了：角度列表收窄；旧角度若不在新结果里则回到「全部角度」
@@ -249,6 +260,9 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         if (isCostume) {
             cfg.costumeCategory = if (isAll(g1())) "" else g1()
             cfg.costumeQuery = query
+        } else if (isHair) {
+            cfg.hairCategory = if (isAll(g1())) "" else g1()
+            cfg.hairQuery = query
         } else {
             Store.poseSystem = if (isAll(g1())) "" else g1()
             cfg.poseSystem = Store.poseSystem
@@ -262,15 +276,23 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         all.filter { isAll(g1()) || it.group == g1() }
 
     private fun byCategory(): List<LibItem> =
-        bySystem().filter { isCostume || isAll(g2()) || it.category == g2() }
+        bySystem().filter { !isPose || isAll(g2()) || it.category == g2() }
 
     private fun refresh() {
         all = Catalog.list(kind)
         setupSpinners()
         applyFilter()
         syncUi()
-        val err = if (isCostume) Catalog.costumeError else Catalog.poseError
-        if (err.isNotBlank()) info.text = err
+        val err = when {
+            isCostume -> Catalog.costumeError
+            isHair -> Catalog.hairError
+            else -> Catalog.poseError
+        }
+        if (err.isNotBlank()) {
+            info.text = err
+        } else if (isHair && all.isEmpty() && Store.cfg.hairDir.isBlank()) {
+            info.text = "未配置发型库目录：请到「7.设置」选择发型库目录后重新扫描（可选）。"
+        }
     }
 
     private fun applyFilter() {
@@ -279,9 +301,9 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         val c = g2()
         val a = g3()
         filtered = all.filter { it ->
-            val ok1 = isAll(s) || if (isCostume) it.category == s else it.group == s
-            val ok2 = isCostume || isAll(c) || it.category == c
-            val ok3 = isCostume || isAll(a) || it.angle == a
+            val ok1 = isAll(s) || if (isPose) it.group == s else it.category == s
+            val ok2 = !isPose || isAll(c) || it.category == c
+            val ok3 = !isPose || isAll(a) || it.angle == a
             val okQ = query.isBlank() || listOf(it.id, it.name, it.category, it.group, it.angle, it.keywords)
                 .any { t -> t.contains(query, ignoreCase = true) }
             ok1 && ok2 && ok3 && okQ
@@ -314,19 +336,43 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         }
     }
 
-    private fun currentSelectedId(): String =
-        if (isCostume) Store.costume?.id ?: "" else Store.pose?.id ?: ""
+    private fun currentSelectedId(): String = when {
+        isCostume -> Store.costume?.id ?: ""
+        isHair -> Store.hair?.id ?: ""
+        else -> Store.pose?.id ?: ""
+    }
 
-    private fun currentKeep(): Boolean = if (isCostume) Store.keepCostume else Store.keepPose
-    private fun setCurrentKeep(v: Boolean) { if (isCostume) Store.keepCostume = v else Store.keepPose = v }
-    private fun setCurrentItem(v: LibItem?) { if (isCostume) Store.costume = v else Store.pose = v }
+    private fun currentKeep(): Boolean = when {
+        isCostume -> Store.keepCostume
+        isHair -> Store.keepHair
+        else -> Store.keepPose
+    }
+
+    private fun setCurrentKeep(v: Boolean) {
+        when {
+            isCostume -> Store.keepCostume = v
+            isHair -> Store.keepHair = v
+            else -> Store.keepPose = v
+        }
+    }
+
+    private fun setCurrentItem(v: LibItem?) {
+        when {
+            isCostume -> Store.costume = v
+            isHair -> Store.hair = v
+            else -> Store.pose = v
+        }
+    }
 
     private fun syncUi() {
         val keep = currentKeep()
         val nude = isCostume && Store.nude
-        val halfBody = !isCostume && Store.halfBody
-        btnKeep.text = (if (keep) "✓ " else "") +
-                (if (isCostume) "保持原服装" else "保持原姿势")
+        val halfBody = isPose && Store.halfBody
+        btnKeep.text = (if (keep) "✓ " else "") + when {
+            isCostume -> "保持原服装"
+            isHair -> "保持原发型"
+            else -> "保持原姿势"
+        }
         btnKeep.alpha = if (keep) 1f else 0.82f
         btnNude.text = (if (nude) "✓ " else "") + "全裸 · 无服装"
         btnNude.alpha = if (nude) 1f else 0.82f
@@ -336,8 +382,16 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         info.text = when {
             nude -> "已设为「全裸 · 无服装」，不上传服装参考图。"
             Store.plainMode() -> "两个「保持原样」已同时勾选：原样保留人物，背景由生成页「背景」下拉决定。"
-            keep -> if (isCostume) "已设为「不换装 · 保持原服装」，只按姿态/原姿势生成。" else "已设为「不换姿势 · 保持原姿势」，不上传姿态参考图。"
-            currentSelectedId().isNotEmpty() -> "已选择：${if (isCostume) Store.costume?.name else Store.pose?.name}"
+            keep -> when {
+                isCostume -> "已设为「不换装 · 保持原服装」，只按姿态/原姿势生成。"
+                isHair -> "已设为「不换发型 · 保持原发型」，不上传发型参考图。"
+                else -> "已设为「不换姿势 · 保持原姿势」，不上传姿态参考图。"
+            }
+            currentSelectedId().isNotEmpty() -> "已选择：" + when {
+                isCostume -> Store.costume?.name
+                isHair -> Store.hair?.name
+                else -> Store.pose?.name
+            }
             else -> "未选择 · 点选一张图片，或选择上方选项。"
         }
     }
@@ -377,7 +431,7 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     }
 
     private fun toggleHalfBody() {
-        if (isCostume) return    // 服装页没有这个按钮，防御性守卫
+        if (!isPose) return    // 只有姿态页有这个按钮，防御性守卫
         Store.halfBody = !Store.halfBody
         commit()
     }

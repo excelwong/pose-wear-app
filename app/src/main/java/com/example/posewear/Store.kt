@@ -19,6 +19,7 @@ object Store {
     // 当前选中的素材
     var costume: LibItem? = null
     var pose: LibItem? = null
+    var hair: LibItem? = null
 
     // 姿态页当前筛选的「系统 / 系列」（如「上半身单人」），用于半身构图提示词；
     // 只在进程内保存，切换系列时由 LibraryFragment 同步
@@ -28,6 +29,7 @@ object Store {
     var keepCostume = false     // 不换装 · 保持原服装
     var nude = false            // 全裸 · 无服装（仅服装页）
     var keepPose = false        // 不换姿势 · 保持原姿势
+    var keepHair = false        // 不换发型 · 保持原发型
     var halfBody = false        // 白虎（姿态页）：全裸提示词中不写阴毛描述
 
     /** 生成页「背景」下拉：keep / white / transparent，默认 keep，随设置持久化。 */
@@ -45,7 +47,7 @@ object Store {
     var genJob: Job? = null
     var genAbort: AbortFlag? = null
 
-    private val _status = MutableStateFlow("就绪。请先在「6.设置」填写 ComfyUI 地址与素材库目录。")
+    private val _status = MutableStateFlow("就绪。请先在「7.设置」填写 Tela 地址（默认 1235 端口）与素材库目录。")
     val status: StateFlow<String> get() = _status
 
     private val _busy = MutableStateFlow(false)
@@ -79,10 +81,13 @@ object Store {
     /** 是否至少选了服装或姿态（含全裸/保持原姿势的特殊模式）。 */
     fun hasCostumeRef() = costume != null
     fun hasPoseRef() = pose != null
-    fun hasAnyChoice() = hasCostumeRef() || hasPoseRef() || keepCostume || nude || keepPose
+    fun hasHairRef() = hair != null
+    fun hasAnyChoice() = hasCostumeRef() || hasPoseRef() || hasHairRef() ||
+        keepCostume || nude || keepPose
 
     /** 两个「保持原样」同时勾选且无其他素材 = 什么都不换（1 张参考图）。 */
-    fun plainMode(): Boolean = keepCostume && keepPose && costume == null && pose == null && !nude
+    fun plainMode(): Boolean = keepCostume && keepPose && costume == null &&
+        pose == null && hair == null && !nude
 
     /** 「背景」下拉选到透明背景：生成图经 BiRefNet 抠成 RGBA 透明 PNG。 */
     fun transparentBg(): Boolean = BgMode.isTransparent(bgMode)
@@ -95,6 +100,7 @@ object Store {
         if (nude) keepCostume = false
         if (nude || keepCostume) costume = null
         if (keepPose) pose = null
+        if (keepHair) hair = null
     }
 
     /** 刷新所有选择状态后调用：同步写回 cfg，便于下次启动恢复。 */
@@ -106,9 +112,11 @@ object Store {
         cfg.personH = personH
         cfg.costumeId = costume?.id ?: ""
         cfg.poseId = pose?.id ?: ""
+        cfg.hairId = hair?.id ?: ""
         cfg.keepCostume = keepCostume
         cfg.nude = nude
         cfg.keepPose = keepPose
+        cfg.keepHair = keepHair
         cfg.halfBody = halfBody
         cfg.poseSystem = poseSystem
         cfg.bgMode = BgMode.normalize(bgMode)

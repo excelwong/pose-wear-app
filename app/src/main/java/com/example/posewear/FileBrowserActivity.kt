@@ -249,7 +249,7 @@ class FileBrowserActivity : AppCompatActivity() {
     private fun scan(dir: File): Pair<List<Row>, String?> {
         val children = try { dir.listFiles() } catch (e: Exception) { null }
         if (children == null) {
-            val msg = "无法读取此目录。请到「6.设置 → 开启所有文件访问权限」后重试。"
+            val msg = "无法读取此目录。请到「7.设置 → 开启所有文件访问权限」后重试。"
             return Pair(emptyList(), msg)
         }
         val dirs = children.filter { it.isDirectory && !it.name.startsWith(".") }

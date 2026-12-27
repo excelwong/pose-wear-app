@@ -5,19 +5,29 @@ import kotlin.random.Random
 /**
  * MiniMax-H3-Image 的英文单段落提示词（与桌面版 h3_workflow.py 一致）。
  * 姿态部分直接用 _metadata.csv 的「姿态描述_英文」列（LibItem.descriptionEn）。
- * 参考图按上传顺序称 <Picture 1> <Picture 2> ……（人物 → 服装 → 姿态）。
+ * 参考图按上传顺序称 <Picture 1> <Picture 2> ……（人物 → 服装 → 姿态 → 发型）。
  */
 object H3Prompt {
+    /** 主语用词：选男士发型时用男性主语，其余（含未选发型）沿用女性。 */
+    data class Terms(val s: String, val poss: String, val pro: String,
+                     val proCap: String, val possCap: String, val subjPoss: String)
+    private val GIRL_TERMS = Terms("woman", "her", "she", "She", "Her", "woman's")
+    private val MAN_TERMS = Terms("man", "his", "he", "He", "His", "man's")
+    private fun terms(hairCategory: String): Terms {
+        val cat = hairCategory.trim().lowercase()
+        return if (cat.contains("男") || cat.contains("man")) MAN_TERMS else GIRL_TERMS
+    }
+
     val POSE_FALLBACK_EN = "The body, arms, hands, legs and gaze follow the arrangement shown in the pose reference, with the same body orientation and camera direction."
 
     /** 「保持原姿势」时 <Subject N> 的完整保留句：原大小 / 原位置 / 原姿势 / 原表情。 */
-    fun keepPoseRelation(subjectNo: Int, person: String): String =
-        "<Subject $subjectNo> is fully preserved, together with the woman's original scale " +
-        "and placement inside the frame: she is not enlarged, shrunk, shifted, " +
-        "cropped or recomposed, and the distances from her head, hands and feet to " +
-        "the frame edges stay exactly as in $person. Her body pose, limb placement, " +
+    fun keepPoseRelation(subjectNo: Int, person: String, t: Terms = GIRL_TERMS): String =
+        "<Subject $subjectNo> is fully preserved, together with the ${t.subjPoss} original scale " +
+        "and placement inside the frame: ${t.pro} is not enlarged, shrunk, shifted, " +
+        "cropped or recomposed, and the distances from ${t.poss} head, hands and feet to " +
+        "the frame edges stay exactly as in $person. ${t.possCap} body pose, limb placement, " +
         "finger positions, body orientation, head tilt and camera angle stay exactly " +
-        "the same, and her facial expression, gaze direction, eyebrow and eye shape, " +
+        "the same, and ${t.poss} facial expression, gaze direction, eyebrow and eye shape, " +
         "mouth shape and every subtle micro-expression remain untouched."
 
     /** 保持原姿势时的构图句：不再要求 full-length / half-body / 按新画幅重排。 */
@@ -48,13 +58,14 @@ object H3Prompt {
         else -> bgKeep(person)
     }
 
-    fun refTags(hasCostume: Boolean, hasPose: Boolean): Map<String, String> {
+    fun refTags(hasCostume: Boolean, hasPose: Boolean, hasHair: Boolean = false): Map<String, String> {
         val tags = mapOf("person" to "<Picture 1>")
-        if (!hasCostume && !hasPose) return tags
+        if (!hasCostume && !hasPose && !hasHair) return tags
         val m = LinkedHashMap<String, String>(tags)
         var n = 2
         if (hasCostume) { m["costume"] = "<Picture $n>"; n++ }
-        if (hasPose) { m["pose"] = "<Picture $n>" }
+        if (hasPose) { m["pose"] = "<Picture $n>"; n++ }
+        if (hasHair) { m["hair"] = "<Picture $n>" }
         return m
     }
 
@@ -62,13 +73,16 @@ object H3Prompt {
     @Suppress("UNUSED_PARAMETER")
     fun make(tags: Map<String, String>, costumeKeywords: String = "", poseName: String = "",
             poseAngle: String = "", poseDescriptionEn: String = "", bgMode: String = BgMode.KEEP,
-            upperBody: Boolean = false, nude: Boolean = false, halfBody: Boolean = false): String {
+            upperBody: Boolean = false, nude: Boolean = false, halfBody: Boolean = false,
+            hairKeywords: String = "", hairCategory: String = ""): String {
+        val t = terms(hairCategory)
         val person = tags["person"] ?: "<Picture 1>"
         val costume = tags["costume"]
         val pose = tags["pose"]
+        val hair = tags["hair"]
         val keepBackground = bgMode == BgMode.KEEP
         val parts = ArrayList<String>()
-        parts.add("The woman in $person is <Subject 1>.")
+        parts.add("The ${t.s} in $person is <Subject 1>.")
         var subjectNo = 2
         var costumeSub: Int? = null
         var poseSub: Int? = null
@@ -82,12 +96,18 @@ object H3Prompt {
             parts.add("The full pose and camera setup shown in $pose is <Subject $poseSub>.")
             subjectNo++
         }
+        var hairSub: Int? = null
+        if (hair != null) {
+            hairSub = subjectNo
+            parts.add("The hairstyle and hair color shown in $hair is <Subject $hairSub>.")
+            subjectNo++
+        }
         var keepCostumeSub: Int? = null
         var keepPoseSub: Int? = null
         var bgSub: Int? = null
         if (costume == null && !nude) {
             keepCostumeSub = subjectNo
-            parts.add("The complete outfit worn by the woman in $person is <Subject $keepCostumeSub>.")
+            parts.add("The complete outfit worn by the ${t.s} in $person is <Subject $keepCostumeSub>.")
             subjectNo++
         }
         if (pose == null) {
@@ -109,13 +129,16 @@ object H3Prompt {
         parts.add(overview)
         // 3. 关系
         val changed = ArrayList<String>()
-        if (nude) changed.add("she is shown without clothing")
-        else if (costume != null) changed.add("her outfit changes")
-        if (pose != null) changed.add("her body pose changes")
+        if (nude) changed.add("${t.pro} is shown without clothing")
+        else if (costume != null) changed.add("${t.poss} outfit changes")
+        if (pose != null) changed.add("${t.poss} body pose changes")
+        if (hair != null) changed.add("${t.poss} hairstyle changes to the reference hairstyle")
         if (changed.isEmpty()) changed.add("only the presentation changes")
-        parts.add("<Subject 1> is largely preserved; her facial features, facial expression, hairstyle, hair color, skin tone and body shape remain unchanged while " + changed.joinToString(" and ") + ".")
+        val keptHair = if (hair == null) "hairstyle, hair color, " else ""
+        parts.add("<Subject 1> is largely preserved; ${t.poss} facial features, facial expression, " +
+            keptHair + "skin tone and body shape remain unchanged while " + changed.joinToString(" and ") + ".")
         if (keepCostumeSub != null) parts.add("<Subject $keepCostumeSub> is fully preserved.")
-        if (keepPoseSub != null) parts.add(keepPoseRelation(keepPoseSub, person))
+        if (keepPoseSub != null) parts.add(keepPoseRelation(keepPoseSub, person, t))
         if (bgSub != null) parts.add("<Subject $bgSub> is fully preserved.")
         if (costumeSub != null) {
             parts.add("<Subject $costumeSub> supplies the exact garments transferred to <Subject 1>. The transferred outfit keeps its cut, color, pattern, fabric texture and styling without importing anything else from $costume.")
@@ -125,13 +148,23 @@ object H3Prompt {
             val desc = poseDescriptionEn.trim()
             parts.add(if (desc.isEmpty()) POSE_FALLBACK_EN else desc)
         }
+        if (hairSub != null) {
+            var seg = "<Subject $hairSub> supplies the exact hairstyle, hair color, hair length and hair texture transferred to <Subject 1>. " +
+                "The new hair sits naturally on <Subject 1>'s head with the same face shape, hairline, lighting and photographic style as <Subject 1>, and nothing else is imported from $hair."
+            val kw = hairKeywords.trim().trimEnd('.')
+            if (kw.isNotEmpty()) seg += " Hairstyle details: $kw."
+            parts.add(seg)
+        }
         // 4. 细节
         if (nude) {
             parts.add("The garments visible in $person are absent from the target image; no clothing appears on <Subject 1>.")
-            if (halfBody) {
-                parts.add("She has a slim, hourglass figure with a narrow waist and large breasts, rosy nipples, smooth bare skin.")
+            if (t.s == "man") {
+                val base = "He has a slim, athletic build with broad shoulders and a narrow waist, smooth bare skin"
+                parts.add(if (halfBody) "$base." else "$base, with sparse pubic hair.")
             } else {
-                parts.add("She has a slim, hourglass figure with a narrow waist and large breasts, rosy nipples, smooth bare skin, and sparse pubic hair.")
+                parts.add(if (halfBody)
+                    "She has a slim, hourglass figure with a narrow waist and large breasts, rosy nipples, smooth bare skin."
+                    else "She has a slim, hourglass figure with a narrow waist and large breasts, rosy nipples, smooth bare skin, and sparse pubic hair.")
             }
         }
         if (keepPose) {
@@ -147,8 +180,10 @@ object H3Prompt {
     }
 
     fun nude(tags: Map<String, String>, poseDescriptionEn: String = "", bgMode: String = BgMode.KEEP,
-            upperBody: Boolean = false, halfBody: Boolean = false): String =
-        make(tags, "", "", "", poseDescriptionEn, bgMode, upperBody, true, halfBody)
+            upperBody: Boolean = false, halfBody: Boolean = false,
+            hairKeywords: String = "", hairCategory: String = ""): String =
+        make(tags, "", "", "", poseDescriptionEn, bgMode, upperBody, true, halfBody,
+            hairKeywords, hairCategory)
 
     /** 「保持原服装 + 保持原姿势」（1 张参考图）：背景由 bgMode 决定。 */
     @Suppress("UNUSED_PARAMETER") // 与桌面版签名对齐；保持原姿势时不再按全身/半身重排构图

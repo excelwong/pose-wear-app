@@ -25,9 +25,9 @@ import kotlin.math.max
 /**
  * 单 Activity + 常驻 Fragment + hide/show 切换（参考 novel-studio-app）。
  * 折叠屏展开后（sw600dp+）变成左右双栏：
- *   左栏 3 个 tab（1.人物 / 2.服装 / 3.姿态），右栏 3 个 tab（4.生成 / 5.参数 / 6.设置）。
+ *   左栏 4 个 tab（1.人物 / 2.服装 / 3.姿态 / 4.发型），右栏 3 个 tab（5.生成 / 6.参数 / 7.设置）。
  *   两组 tab 完全同构，默认都选中第 0 个标签，其余标签为未选中状态。
- * 窄屏仍是单栏 6 个 tab，逻辑不变。
+ * 窄屏仍是单栏 7 个 tab，逻辑不变。
  */
 class MainActivity : AppCompatActivity() {
 
@@ -60,11 +60,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         val leftTitles = if (wide)
-            listOf(R.string.tab_person, R.string.tab_costume, R.string.tab_pose)
+            listOf(R.string.tab_person, R.string.tab_costume, R.string.tab_pose,
+                R.string.tab_hair)
         else
             listOf(
                 R.string.tab_person, R.string.tab_costume, R.string.tab_pose,
-                R.string.tab_generate, R.string.tab_params, R.string.tab_settings
+                R.string.tab_hair, R.string.tab_generate, R.string.tab_params,
+                R.string.tab_settings
             )
 
         buildFragments(contentFrame)
@@ -105,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         val person = PersonFragment()
         val costume = LibraryFragment.newInstance(Catalog.COSTUME)
         val pose = LibraryFragment.newInstance(Catalog.POSE)
+        val hair = LibraryFragment.newInstance(Catalog.HAIR)
         val generate = GenerateFragment()
         val params = ParamsFragment()
         val settings = SettingsFragment()
@@ -114,7 +117,7 @@ class MainActivity : AppCompatActivity() {
         frags.clear()
         rightFrags.clear()
         if (wide) {
-            frags.addAll(listOf(person, costume, pose))
+            frags.addAll(listOf(person, costume, pose, hair))
             addGroup(tr, contentFrame.id, frags, "L")
             rightFrame?.let { frame ->
                 // R0 = 生成（默认选中显示），R1 = 参数，R2 = 设置
@@ -122,7 +125,7 @@ class MainActivity : AppCompatActivity() {
                 addGroup(tr, frame.id, rightFrags, "R")
             }
         } else {
-            frags.addAll(listOf(person, costume, pose, generate, params, settings))
+            frags.addAll(listOf(person, costume, pose, hair, generate, params, settings))
             addGroup(tr, contentFrame.id, frags, "L")
         }
         tr.commitAllowingStateLoss()
@@ -138,7 +141,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 右栏 tab 组与左栏同构：3 个标签（4.生成 / 5.参数 / 6.设置），
+     * 右栏 tab 组与左栏同构：3 个标签（5.生成 / 6.参数 / 7.设置），
      * 默认选中第 0 个，其余两个保持未选中；点标签切换右栏内容。
      */
     private fun setupRightPanel() {
@@ -151,7 +154,7 @@ class MainActivity : AppCompatActivity() {
             override fun onTabUnselected(tab: TabLayout.Tab) {}
             override fun onTabReselected(tab: TabLayout.Tab) {}
         })
-        // 与左栏一致：默认选中第 0 个标签（4.生成），另外两个为未选中态。
+        // 与左栏一致：默认选中第 0 个标签（5.生成），另外两个为未选中态。
         // 右栏 TabLayout 设了 saveEnabled=false，配置变更后也会回到这个默认态，
         // 与按当前布局重建后的 Fragment 显示保持一致。
         rt.selectTab(rt.getTabAt(0))
@@ -171,16 +174,17 @@ class MainActivity : AppCompatActivity() {
     /** 启动时自动装载设置，并扫描已配置的素材库目录。 */
     private fun autoLoad() {
         val cfg = Store.cfg
-        if (cfg.costumeDir.isBlank() && cfg.poseDir.isBlank()) {
+        if (cfg.costumeDir.isBlank() && cfg.poseDir.isBlank() && cfg.hairDir.isBlank()) {
             Store.setStatus(getString(R.string.status_ready))
             return
         }
         Store.setStatus("正在扫描手机本地素材库…")
         lifecycleScope.launch {
-            val (c, p) = withContext(Dispatchers.IO) { Catalog.scan(this@MainActivity, cfg) }
-            val err = listOf(Catalog.costumeError, Catalog.poseError).filter { it.isNotBlank() }
+            val (c, p, h) = withContext(Dispatchers.IO) { Catalog.scan(this@MainActivity, cfg) }
+            val err = listOf(Catalog.costumeError, Catalog.poseError, Catalog.hairError)
+                .filter { it.isNotBlank() }
             Store.setStatus(
-                if (err.isEmpty()) "设置已自动装载 · 服装 ${c} 件 / 姿态 ${p} 张"
+                if (err.isEmpty()) "设置已自动装载 · 服装 ${c} 件 / 姿态 ${p} 张 / 发型 ${h} 款"
                 else "设置已自动装载 · ${err.joinToString("；")}"
             )
         }
@@ -200,7 +204,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(
                 "为了能从本机任意目录选择照片和素材库，" +
                 "Android 11 及以上需要开启本应用的「所有文件访问权限」。\n\n" +
-                "请在接下来的系统设置里打开开关；也可以稍后到「6.设置」里补开。"
+                "请在接下来的系统设置里打开开关；也可以稍后到「7.设置」里补开。"
             )
             .setPositiveButton("去开启") { _, _ -> StoragePick.openAllFilesSettings(this) }
             .setNegativeButton("稍后") { _, _ -> }
@@ -234,7 +238,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(
                 "生图通常需要几分钟。锁屏或切到其它应用后，为避免因省电策略中断，" +
                 "建议把本应用加入电池优化白名单。\n\n" +
-                "点「去设置」在系统弹窗中允许；也可稍后到「6.设置」里开启。"
+                "点「去设置」在系统弹窗中允许；也可稍后到「7.设置」里开启。"
             )
             .setPositiveButton("去设置") { _, _ -> BackgroundRun.requestIgnoreBatteryOptimizations(this) }
             .setNegativeButton("稍后") { _, _ -> }
@@ -249,7 +253,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("使用前请确认")
             .setMessage(
                 "本应用仅用于处理「成年人本人或已获明确授权」的肖像照片，禁止上传未成年人照片。\n\n" +
-                "照片只发送给你自己在设置页填写的 ComfyUI 地址，生成结果只保存在手机本地。\n\n" +
+                "照片只发送给你自己在设置页填写的 Tela 地址，生成结果只保存在手机本地。\n\n" +
                 "继续使用表示你已成年并确认上述内容。"
             )
             .setPositiveButton("我已成年并同意") { _, _ ->

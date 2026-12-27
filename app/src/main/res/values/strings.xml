@@ -6,11 +6,12 @@
     <string name="tab_person">1.人物</string>
     <string name="tab_costume">2.服装</string>
     <string name="tab_pose">3.姿态</string>
-    <string name="tab_generate">4.生成</string>
-    <string name="tab_params">5.参数</string>
-    <string name="tab_settings">6.设置</string>
+    <string name="tab_hair">4.发型</string>
+    <string name="tab_generate">5.生成</string>
+    <string name="tab_params">6.参数</string>
+    <string name="tab_settings">7.设置</string>
 
-    <string name="status_ready">就绪。请先在「6.设置」填写 ComfyUI 地址与素材库目录。</string>
+    <string name="status_ready">就绪。请先在「7.设置」填写 Tela 地址（默认 1235 端口）与素材库目录。</string>
     <string name="person_disclaimer">仅限本人或已获授权的成年人肖像，禁止上传未成年人照片。生成结果仅在手机本地保存，不会上传到第三方。</string>
-    <string name="settings_hint">这些设置保存在本机，下次打开应用时自动装载。分辨率档位、采样参数与模型三件套在「5.参数」页。</string>
+    <string name="settings_hint">这些设置保存在本机，下次打开应用时自动装载。分辨率档位与采样参数在「6.参数」页。</string>
 </resources>

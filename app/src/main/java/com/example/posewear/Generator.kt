@@ -8,22 +8,20 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.random.Random
 
+/** 一张参考图：locator = 本机绝对路径或 SAF content:// uri。 */
 data class RefSpec(val kind: String, val locator: String, val uploadName: String)
 
 data class GenSpec(
-    val refs: List<RefSpec>,          // 顺序：人物 → 服装（可选）→ 姿态（可选）
+    val refs: List<RefSpec>,          // 顺序：人物 → 服装（可选）→ 姿态（可选）→ 发型（可选）
     val prompt: String,
-    val negative: String,
     val ratioKey: String,
     val megapixels: Double,
     val seed: Long,
     val steps: Int,
-    val cfgScale: Double,
     val cfg: Cfg,
-    val engine: String = "qwen",      // 'qwen' 或 'h3'
-    val stripBackground: Boolean = false,  // 「背景」下拉选到透明背景：生成后抠成透明 PNG
-    val personBaseName: String = ""   // 输入图片主文件名，用于输出命名（生成时快照）
+    val personBaseName: String = ""   // 输入图片主文件名，用于输出命名
 )
 
 data class GenInfo(
@@ -36,14 +34,11 @@ data class GenInfo(
     val mode: String
 )
 
-/** 桌面版 GenerateWorker.run() 的 Kotlin 移植：上传 → 排队 → 轮询 → 取图 → 落盘 → OOM 降档。 */
+/**
+ * 生成流程（Tela 版）：参考图就地转 PNG → POST /v1/images/generations → b64 解码落盘。
+ * 原来的 ComfyUI 上传 / 排队 / 轮询 / 取图四步全部省掉；显存不足仍逐档降分辨率重试。
+ */
 object Generator {
-    // 大操作超时基线，与桌面版 comfy_client.py 一致（上传/取图 120s、提交 60s）。
-    // 「请求超时」设置项只作为下限：用户调大生效，调小也不低于基线。
-    private const val UPLOAD_BASE = 120
-    private const val QUEUE_BASE = 60
-    private const val FETCH_BASE = 120
-
     private fun stage(msg: String) {
         android.os.Handler(android.os.Looper.getMainLooper()).post { Store.setStatus(msg) }
     }
@@ -58,66 +53,45 @@ object Generator {
     suspend fun run(ctx: Context, spec: GenSpec, abort: AbortFlag): GenInfo =
         withContext(Dispatchers.IO) {
             require(spec.refs.isNotEmpty()) { "缺少人物照片，请先在「1.人物照片」中选择图片。" }
-            val base = spec.cfg.baseUrl()
-            val userTimeout = spec.cfg.requestTimeout
-            val uploadTimeout = maxOf(userTimeout, UPLOAD_BASE)
-            val queueTimeout = maxOf(userTimeout, QUEUE_BASE)
-            val fetchTimeout = maxOf(userTimeout, FETCH_BASE)
+            val cfg = spec.cfg
+            val base = cfg.baseUrl()
             val tag = SimpleDateFormat("HHmmss", Locale.US).format(Date())
             val mode = if (spec.refs.size > 1)
                 spec.refs.drop(1).joinToString(" + ") { it.kind } else "仅人物原图"
-            val engineName = if (spec.engine == "h3") "MiniMax-H3-Image" else "Qwen-Image 2.1"
-            stage("生成模式：${mode}（${spec.refs.size} 张参考图 · $engineName）")
+            stage("生成模式：${mode}（${spec.refs.size} 张参考图 · MiniMax-H3-Image）")
 
-            // 上传只做一次，降档重试时复用
-            stage("上传参考图…")
-            val uploaded = ArrayList<String>()
+            // 参考图只在最外层读一次，降档重试复用同一份 PNG
+            if (abort.aborted) throw TelaException("已取消")
+            stage("读取参考图…")
+            val pngs = ArrayList<ByteArray>()
             for (r in spec.refs) {
-                if (abort.aborted) throw ComfyException("已取消")
-                val png = Images.pngBytes(ctx, r.locator)
-                uploaded += ComfyClient.upload(base, png, "${r.uploadName}_${tag}.png", uploadTimeout)
+                if (abort.aborted) throw TelaException("已取消")
+                pngs += Images.pngBytes(ctx, r.locator)
             }
 
-            val tiers = Resolution.tierSteps(spec.megapixels, spec.engine)
+            val tiers = Resolution.tierSteps(spec.megapixels)
             var lastErr: String? = null
             for ((idx, mp) in tiers.withIndex()) {
-                if (abort.aborted) throw ComfyException("已取消")
+                if (abort.aborted) throw TelaException("已取消")
                 val (w, h) = Resolution.calc(spec.ratioKey, mp)
-                stage(if (idx > 0) "显存不足，自动降至 ${w}×${h} 重试（${idx + 1}/${tiers.size}）"
-                      else "目标 ${w}×${h} · ${"%.2f".format(w * h / 1_000_000.0)} MP")
+                stage(
+                    if (idx > 0) "显存不足，自动降至 ${w}×${h} 重试（${idx + 1}/${tiers.size}）"
+                    else "目标 ${w}×${h} · ${"%.2f".format(w * h / 1_000_000.0)} MP"
+                )
 
                 try {
-                    val (flow, outId) = if (spec.engine == "h3") {
-                        H3Workflow.build(
-                            refs = uploaded,
-                            width = w, height = h,
-                            prompt = spec.prompt,
-                            steps = spec.steps, cfgScale = spec.cfgScale,
-                            sampler = "euler", scheduler = "simple",
-                            unet = spec.cfg.unet, clip = spec.cfg.clip, vae = spec.cfg.vae,
-                            prefix = "PoseWearStudio/pw_${tag}",
-                            stripBackground = spec.stripBackground)
-                    } else {
-                        Workflow.build(
-                            refs = uploaded,
-                            width = w, height = h,
-                            prompt = spec.prompt, negative = spec.negative,
-                            seed = spec.seed, steps = spec.steps, cfgScale = spec.cfgScale,
-                            cfg = spec.cfg,
-                            prefix = "PoseWearStudio/pw_${tag}",
-                            stripBackground = spec.stripBackground)
-                    }
-                    stage("已提交，正在生成…")
+                    val seed = if (spec.seed <= 0L) Random.nextInt(1, Int.MAX_VALUE).toLong() else spec.seed
                     val t0 = System.currentTimeMillis()
-                    val pid = ComfyClient.queue(base, flow, queueTimeout)
-                    val entry = ComfyClient.waitHistory(
-                        base, pid, spec.cfg.generationTimeout, abort
-                    ) { sec -> tick("生成中 · 已用时 ${sec} 秒") }
-                    val img = ComfyClient.images(entry, outId)
-                        ?: throw ComfyException("ComfyUI 未返回图片")
-                    val bytes = ComfyClient.fetchImage(base, img, fetchTimeout)
-                    // 输出命名：输入文件名（去扩展名）+ 下划线 + 12 位日期时间（yyyyMMddHHmm）
-                    // 例：ABC.PNG → ABC_202612011804.png
+                    stage("已提交，正在生成…")
+                    val bytes = TelaClient.image(
+                        base = base,
+                        prompt = spec.prompt,
+                        width = w, height = h,
+                        steps = spec.steps,
+                        seed = seed,
+                        refs = pngs,
+                        timeoutSec = cfg.generationTimeout
+                    )
                     val stamp = SimpleDateFormat("yyyyMMddHHmm", Locale.US).format(Date())
                     val stem = spec.personBaseName.ifBlank { "person" }
                     val file = File(outputDir(ctx), "${stem}_${stamp}.png")
@@ -125,30 +99,31 @@ object Generator {
                     return@withContext GenInfo(
                         path = file.absolutePath, width = w, height = h,
                         seconds = (System.currentTimeMillis() - t0) / 1000,
-                        downgraded = idx, promptId = pid, mode = mode
+                        downgraded = idx, promptId = tag, mode = mode
                     )
-                } catch (e: ComfyException) {
+                } catch (e: TelaException) {
                     if (abort.aborted) throw e
                     if (isOomText(e.message ?: "")) {
                         lastErr = e.message; tick("显存不足，尝试降低分辨率…"); continue
                     }
                     throw e
                 } catch (e: OomException) {
-                    if (abort.aborted) throw ComfyException("已取消")
+                    if (abort.aborted) throw TelaException("已取消")
                     lastErr = e.message; tick("显存不足，尝试降低分辨率…"); continue
                 } catch (e: Exception) {
-                    if (abort.aborted) throw ComfyException("已取消")
+                    if (abort.aborted) throw TelaException("已取消")
                     if (isOomText(e.message ?: "")) {
                         lastErr = e.message; tick("显存不足，尝试降低分辨率…"); continue
                     }
                     throw e
                 }
             }
-            throw ComfyException("显存不足，已尝试全部档位仍失败。${lastErr ?: ""}")
+            throw TelaException("显存不足，已尝试全部档位仍失败。${lastErr ?: ""}")
         }
 
     private fun isOomText(s: String): Boolean {
         val l = s.lowercase()
-        return l.contains("out of memory") || l.contains("cuda oom") || l.contains("allocation on device")
+        return l.contains("out of memory") || l.contains("cuda oom") ||
+            l.contains("allocation on device") || l.contains("vram")
     }
 }
